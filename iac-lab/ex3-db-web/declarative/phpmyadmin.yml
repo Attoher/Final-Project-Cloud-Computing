@@ -1,0 +1,60 @@
+# phpmyadmin.yml - step 3, declarative: www1 serves phpMyAdmin through nginx + php-fpm,
+# pointed at the database on db1.
+
+- name: phpMyAdmin on www1
+  hosts: web
+  become: true
+  gather_facts: false
+  vars_files: [vars.yml]
+  vars:
+    db_host: "{{ hostvars[groups['db'][0]].private_ip }}"
+  tasks:
+    - name: SSH answers (a new VM needs a minute)
+      ansible.builtin.wait_for_connection: {timeout: 300}
+
+    - name: nginx, php-fpm and phpMyAdmin are installed
+      community.general.apk:
+        name: [nginx, php83-fpm, phpmyadmin]
+        update_cache: true
+
+    - name: phpMyAdmin's config folder can be read by php-fpm
+      ansible.builtin.file: {path: /etc/phpmyadmin, state: directory, mode: "0755"}
+
+    - name: phpMyAdmin knows the database server and its cookie key
+      ansible.builtin.template:
+        src: templates/config.inc.php.j2
+        dest: /etc/phpmyadmin/config.inc.php
+        owner: root
+        group: nobody                      # php-fpm83 runs as nobody
+        mode: "0640"
+
+    - name: phpMyAdmin reads that file
+      ansible.builtin.file:
+        src: /etc/phpmyadmin/config.inc.php
+        dest: /usr/share/webapps/phpmyadmin/config.inc.php
+        state: link
+        force: true
+
+    - name: phpMyAdmin has a temp folder
+      ansible.builtin.file: {path: /var/lib/phpmyadmin/tmp, state: directory, owner: nobody, group: nobody, mode: "0750"}
+
+    - name: phpMyAdmin is under /phpmyadmin/
+      ansible.builtin.file:
+        src: /usr/share/webapps/phpmyadmin
+        dest: /var/lib/nginx/html/phpmyadmin
+        state: link
+
+    - name: nginx serves the site and passes PHP to php-fpm
+      ansible.builtin.copy:
+        src: ../files/nginx-site.conf
+        dest: /etc/nginx/http.d/default.conf
+        mode: "0644"
+      notify: reload nginx
+
+    - name: php-fpm and nginx run, now and after a reboot
+      ansible.builtin.service: {name: "{{ item }}", state: started, enabled: true}
+      loop: [php-fpm83, nginx]
+
+  handlers:
+    - name: reload nginx
+      ansible.builtin.service: {name: nginx, state: reloaded}

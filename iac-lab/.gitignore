@@ -5,3 +5,4 @@ __pycache__/
 */.vdc-state.json
 .vdc_known_hosts
 *.retry
+.secrets/

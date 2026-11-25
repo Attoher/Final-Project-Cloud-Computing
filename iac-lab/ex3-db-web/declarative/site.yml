@@ -1,0 +1,8 @@
+# site.yml - example 3, the declarative way, all of it: describe the end state, run it as often
+# as you like. The second run reports changed=0.
+#   ansible-playbook site.yml
+
+- import_playbook: vms.yml
+- import_playbook: mysql.yml
+- import_playbook: phpmyadmin.yml
+- import_playbook: website.yml

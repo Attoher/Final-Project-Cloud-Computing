@@ -1,0 +1,7 @@
+<?php
+// {{ ansible_managed }}
+$cfg['blowfish_secret'] = '{{ pma_secret }}';
+$cfg['Servers'][1]['auth_type'] = 'cookie';
+$cfg['Servers'][1]['host'] = '{{ db_host }}';
+$cfg['Servers'][1]['AllowNoPassword'] = false;
+$cfg['TempDir'] = '/var/lib/phpmyadmin/tmp';

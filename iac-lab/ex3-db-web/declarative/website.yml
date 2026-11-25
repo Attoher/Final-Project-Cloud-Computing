@@ -1,0 +1,23 @@
+# website.yml - step 4, declarative: the example website on www1's nginx, using the database on db1.
+
+- name: The website on www1
+  hosts: web
+  become: true
+  gather_facts: false
+  vars_files: [vars.yml]
+  vars:
+    db_host: "{{ hostvars[groups['db'][0]].private_ip }}"
+  tasks:
+    - name: The website knows its database
+      ansible.builtin.template:
+        src: templates/config.php.j2
+        dest: /var/lib/nginx/html/config.php
+        owner: root
+        group: nobody
+        mode: "0640"
+
+    - name: The page is in place
+      ansible.builtin.copy: {src: ../files/index.php, dest: /var/lib/nginx/html/index.php, mode: "0644"}
+
+    - name: nginx's own welcome page is gone
+      ansible.builtin.file: {path: /var/lib/nginx/html/index.html, state: absent}

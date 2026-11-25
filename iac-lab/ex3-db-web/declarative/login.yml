@@ -1,0 +1,18 @@
+# login.yml - included by vms.yml and destroy.yml: a token for the cloud API -> vdc_headers
+- name: Log in to the cloud API
+  ansible.builtin.uri:
+    url: "{{ vdc_api }}/auth/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      username: "{{ lookup('env', 'VDC_USER') }}"
+      password: "{{ lookup('env', 'VDC_PASS') }}"
+  register: vdc_login
+  check_mode: false               # reading only: also under --check
+  no_log: true
+
+- name: Remember the token
+  ansible.builtin.set_fact:
+    vdc_headers:
+      Authorization: "Bearer {{ vdc_login.json.access_token }}"
+  no_log: true

@@ -1,0 +1,24 @@
+# example 3, the declarative way: the desired state, in one place. Every play reads this file.
+# (The imperative scripts keep the same values at the top of imperative/lib.sh.)
+
+ssh_public_key: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+
+vms:                                   # these VMs exist and run
+  - {name: db1,  flavor: small, image: alpine, group: db}
+  - {name: www1, flavor: small, image: alpine, group: web}
+
+campus_ports:                          # these campus ports are open
+  - {target: www1, port: 80}
+
+db_name: demo
+app_user: app                          # the website: SELECT, INSERT on demo.*
+admin_user: dbadmin                    # phpMyAdmin login: everything
+
+# passwords: made on the first run, kept in ex3-db-web/.secrets/ (not in Git), shared with the bash scripts
+secrets: "{{ playbook_dir }}/../.secrets"
+app_password: "{{ lookup('ansible.builtin.password', secrets + '/app_password', chars=['ascii_letters', 'digits'], length=20) }}"
+admin_password: "{{ lookup('ansible.builtin.password', secrets + '/dbadmin_password', chars=['ascii_letters', 'digits'], length=20) }}"
+pma_secret: "{{ lookup('ansible.builtin.password', secrets + '/pma_secret', chars=['ascii_letters', 'digits'], length=32) }}"
+
+# the cloud API, from the environment as for vdc.py
+vdc_api: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}"

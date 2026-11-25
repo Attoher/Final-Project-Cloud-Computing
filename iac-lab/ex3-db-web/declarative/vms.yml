@@ -1,0 +1,148 @@
+# vms.yml - step 1, declarative: the key, the VMs and the campus port exist; nothing is done twice.
+# Every task first reads what exists (GET), then changes only what is missing.
+#   ansible-playbook vms.yml
+
+- name: VMs, SSH key and campus port
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Log in
+      ansible.builtin.include_tasks: login.yml
+
+    # ---- the SSH key
+    - name: Fingerprint of my key
+      ansible.builtin.command: ssh-keygen -lf {{ ssh_public_key }}
+      register: my_key
+      changed_when: false
+      check_mode: false
+
+    - name: Keys of the tenant
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/keys", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_keys
+
+    - name: My key is in the tenant
+      ansible.builtin.uri:
+        url: "{{ vdc_api }}/tenant/keys"
+        method: POST
+        headers: "{{ vdc_headers }}"
+        body_format: json
+        body: {key: "{{ lookup('file', ssh_public_key) }}"}
+        status_code: 201
+      when: my_key.stdout.split()[1] not in (have_keys.json | map(attribute='fingerprint'))
+      changed_when: true
+
+    # ---- the VMs
+    - name: VMs of the tenant
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/vms", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_vms
+
+    - name: A VM that exists must have the declared flavor and image (a VM can't be changed in place)
+      ansible.builtin.assert:
+        that: (item.flavor, item.image) == (have.flavor, have.image)
+        fail_msg: "{{ item.name }} is {{ have.flavor }}/{{ have.image }}, the file says {{ item.flavor }}/{{ item.image }}: delete it, then run again"
+        quiet: true
+      loop: "{{ vms }}"
+      loop_control: {label: "{{ item.name }}"}
+      vars:
+        have: "{{ have_vms.json | selectattr('name', 'equalto', item.name) | first | default(item) }}"
+
+    - name: The VMs exist (create the missing ones)
+      ansible.builtin.uri:
+        url: "{{ vdc_api }}/tenant/vms"
+        method: POST
+        headers: "{{ vdc_headers }}"
+        body_format: json
+        body: {name: "{{ item.name }}", flavor: "{{ item.flavor }}", image: "{{ item.image }}"}
+        status_code: 202
+      loop: "{{ vms }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: item.name not in (have_vms.json | map(attribute='name'))
+      changed_when: true
+      register: created
+
+    - name: Wait for the create jobs
+      ansible.builtin.uri: {url: "{{ vdc_api }}{{ item.json.status_url }}", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      loop: "{{ created.results | selectattr('json', 'defined') }}"
+      loop_control: {label: "{{ item.item.name }}"}
+      register: job
+      until: job.json.state in ['finished', 'failed', 'unknown']
+      retries: 120
+      delay: 5
+      failed_when: job.json.state != 'finished'
+
+    - name: Power state of the VMs
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/vms?state=true", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_vms
+
+    - name: The VMs run (start the stopped ones)
+      ansible.builtin.uri:
+        url: "{{ vdc_api }}/tenant/vms/{{ item.name }}/start"
+        method: POST
+        headers: "{{ vdc_headers }}"
+        status_code: 202
+      loop: "{{ have_vms.json | selectattr('name', 'in', vms | map(attribute='name')) }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: item.status == 'active' and item.state != 'running'
+      changed_when: true
+
+    # ---- the campus port
+    - name: Campus ports of the tenant
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/ports", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_ports
+
+    - name: The campus ports are open
+      ansible.builtin.uri:
+        url: "{{ vdc_api }}/tenant/ports"
+        method: POST
+        headers: "{{ vdc_headers }}"
+        body_format: json
+        body: {target: "{{ item.target }}", port: "{{ item.port }}"}
+        status_code: 201
+      loop: "{{ campus_ports }}"
+      loop_control: {label: "{{ item.target }}:{{ item.port }}"}
+      when: have_ports.json | selectattr('target', 'equalto', item.target) | selectattr('port', 'equalto', item.port) | length == 0
+      changed_when: true
+
+    # ---- the inventory for the next plays, from the API (no hosts file)
+    - name: Access details (SSH port per VM, tenant subnet)
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/access", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: access
+
+    - name: The VMs join the inventory, in their group
+      ansible.builtin.add_host:
+        name: "{{ g.name }}"
+        groups: "{{ item.group }}"
+        ansible_host: "{{ lookup('env', 'VDC_SSH_HOST') or access.json.jump_host }}"
+        ansible_port: "{{ g.ssh_port }}"
+        ansible_user: "{{ g.user }}"
+        private_ip: "{{ g.ip }}"
+        # the tenant subnet as a MySQL host pattern: 10.<vni>.20.0/24 -> 10.<vni>.20.%
+        tenant_hosts: "{{ (access.json.subnet.split('.')[0:3] | join('.')) ~ '.%' }}"
+        ansible_become_method: community.general.doas
+        ansible_python_interpreter: /usr/bin/python3
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={{ playbook_dir }}/../.vdc_known_hosts
+      loop: "{{ vms }}"
+      loop_control: {label: "{{ item.name }}"}
+      vars:
+        g: "{{ access.json.guests | selectattr('name', 'equalto', item.name) | first }}"
+      changed_when: false
+
+    - name: Campus ports now
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/ports", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_ports
+
+    - name: Where to look
+      ansible.builtin.debug:
+        msg: "{{ item.target }}:{{ item.port }} is reached at {{ item.connect }}"
+      loop: "{{ have_ports.json | selectattr('target', 'in', campus_ports | map(attribute='target')) }}"
+      loop_control: {label: "{{ item.campus_port }}"}

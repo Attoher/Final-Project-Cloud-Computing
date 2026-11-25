@@ -1,11 +1,13 @@
 # iac-lab: infrastructure as code on vdc-cluster
 
-Two examples, both through the cluster's cloud API as a normal tenant:
+Three examples, all through the cluster's cloud API as a normal tenant:
 
 1. **Imperative vs declarative:** three VMs (two Alpine, one CirrOS), built once with a list of
    commands and once from a file that says what should exist.
 2. **A web server:** one Alpine VM, declared with `vdc.py`, configured as an nginx web server
    with Ansible.
+3. **A database and a website:** two Alpine VMs, MySQL on one, phpMyAdmin and a website on the
+   other; built once with bash scripts (imperative) and once with Ansible only (declarative).
 
 ## Before you start
 
@@ -153,6 +155,120 @@ returns a public `https://….trycloudflare.com` address.
 3. Delete `web1` and run steps 1 to 3 again. How long does it take to get the same server
    back? What would be lost if this were a real server?
 
+## Example 3: a database and a website, bash vs Ansible
+
+The same small system, built two ways:
+
+| VM | What runs on it |
+|---|---|
+| `db1` | MySQL (MariaDB, Alpine's MySQL): database `demo`, table `messages` |
+| `www1` | nginx + php-fpm: the example website at `/`, phpMyAdmin at `/phpmyadmin/` |
+
+The website lists the rows of `messages` and adds new ones; phpMyAdmin shows the same table.
+A campus port on the lab PC leads to `www1:80`. Two database users, both allowed only from the
+tenant subnet: `app` (the website: read and add messages) and `dbadmin` (the phpMyAdmin login).
+Their passwords are made on the first run and kept in `ex3-db-web/.secrets/`; both ways use the
+same files.
+
+Both ways need `VDC_API`, `VDC_USER`, `VDC_PASS` as above and the key `~/.ssh/id_ed25519.pub`.
+Rename `db1`/`www1` with your group when several groups share the cluster: at the top of
+`imperative/lib.sh` and in `declarative/vars.yml`.
+
+### The imperative way: bash
+
+Four scripts, run in order, then `destroy.sh`. They need `bash`, `curl`, `jq` and `ssh`
+(`sudo apt install jq` if `jq` is missing).
+
+```bash
+cd ex3-db-web/imperative
+bash 1-vms.sh          # key, db1, www1, campus port -> www1:80; waits for SSH
+bash 2-mysql.sh        # db1: apk add mariadb, setup, listen on the network, database, users
+bash 3-phpmyadmin.sh   # www1: nginx, php-fpm, phpMyAdmin pointed at db1
+bash 4-website.sh      # www1: index.php + config.php; prints the two addresses
+# or all four:  bash all.sh
+```
+
+Every step is a command you could type by hand: `curl` calls to the API, then `ssh -p <port>
+alpine@<lab-pc> doas sh` with the commands for the VM. Nothing looks at what exists first, so
+a second run fails:
+
+```bash
+bash 1-vms.sh          # FAILED: POST /tenant/vms -> 409 VM name db1 is taken
+bash 2-mysql.sh        # fails: database 'demo' exists (ERROR 1007)
+```
+
+`bash destroy.sh` deletes both VMs (their campus port goes with them; the key stays).
+
+### The declarative way: Ansible
+
+Ansible does both halves: the VMs through the API (`ansible.builtin.uri`) and the software on
+them. No inventory file: `vms.yml` asks `GET /tenant/access` for each VM's SSH port and adds the
+VMs to the groups `db` and `web`.
+
+| File | Says |
+|---|---|
+| `vars.yml` | the desired state: VMs, campus port, database name, users |
+| `vms.yml` | the key, the VMs and the campus port exist, the VMs run |
+| `mysql.yml` | `db1` runs MariaDB with database `demo`, the table and the two users |
+| `phpmyadmin.yml` | `www1` runs nginx, php-fpm and phpMyAdmin pointed at `db1` |
+| `website.yml` | `www1` has the website and its database settings |
+| `site.yml` | all four in order |
+| `destroy.yml` | the VMs of `vars.yml` are gone |
+
+```bash
+cd ex3-db-web/declarative
+ansible-galaxy collection install -r requirements.yml   # community.general, community.mysql; once
+ansible-playbook site.yml          # creates and configures everything
+ansible-playbook site.yml          # changed=0: nothing to do
+ansible-playbook site.yml --check --diff   # what would change, nothing is touched
+ansible-playbook destroy.yml       # run it twice: the second run has nothing to delete
+```
+
+Every task first reads what exists and changes only what differs: `vms.yml` creates only
+missing VMs, starts only stopped ones and opens only missing ports; `mysql_db`/`mysql_user`
+create the database and users only if they are not there; `copy`/`template` write a file only
+if its content differs. The table is loaded once, when the database is new. Each playbook
+starts with `vms.yml`'s inventory, so run them together: `ansible-playbook vms.yml mysql.yml`.
+
+Run only one of the two ways at a time on a tenant: they build the same VM names.
+
+### See it
+
+From a computer on campus (not from the lab PC itself):
+
+```
+http://<lab-pc>:47xxx/              the website (port printed by 4-website.sh or vms.yml)
+http://<lab-pc>:47xxx/phpmyadmin/   user dbadmin, password in ex3-db-web/.secrets/dbadmin_password
+```
+
+Add a message on the website, then find it in phpMyAdmin under `demo` > `messages`.
+Without a campus port: `ssh -p 460xx -L 8080:localhost:80 alpine@<lab-pc>`, then
+`http://localhost:8080/`.
+
+### Try this
+
+1. **Rerun.** Run `all.sh` twice and `site.yml` twice. Where does each stop or report
+   `changed`? What would you add to `2-mysql.sh` so it can run twice? (`IF NOT EXISTS`, a test
+   before `setup`, ...) How much of the script is checks afterwards?
+2. **Drift.** Delete `www1` (`DELETE /tenant/vms/www1` in `/docs`) and stop `db1`. Run
+   `site.yml`: which tasks report `changed`? Is the data in `demo` still there? Then try the
+   same with the bash scripts.
+3. **Scale.** Add a third VM `www2` to `vars.yml` (group `web`) and a campus port for it. What
+   does Ansible do on the next run? What would you have to change in the bash scripts?
+4. **Flavor.** Set `db1` to `medium` in `vars.yml`. Why does `vms.yml` stop instead of changing
+   it? What would you lose if it deleted and recreated `db1`?
+5. **Secrets.** Delete `.secrets/app_password` and run `site.yml`. Which two tasks change, and
+   why do they have to change together?
+
+### Questions
+
+- The bash scripts hard-code the order: VMs, database, phpMyAdmin, website. Where does the
+  order still matter in the Ansible version, and where doesn't it?
+- `2-mysql.sh` and `mysql.yml` do the same work. Which one would you trust to run every night
+  from a timer?
+- Both ways keep the database inside `db1`. What happens to the messages when `db1` is
+  recreated? How would a real cloud keep them (volumes, backups, a managed database)?
+
 ## Files
 
 | File | |
@@ -164,3 +280,6 @@ returns a public `https://….trycloudflare.com` address.
 | `ex1-three-vms/tenant.yaml` | example 1, declarative |
 | `ex2-web-server/tenant.yaml` | example 2: the VM and the key |
 | `ex2-web-server/site.yml` | example 2: nginx |
+| `ex3-db-web/imperative/` | example 3 in bash: `lib.sh`, `1-vms.sh` ... `4-website.sh`, `all.sh`, `destroy.sh` |
+| `ex3-db-web/declarative/` | example 3 in Ansible: `vars.yml`, `vms.yml`, `mysql.yml`, `phpmyadmin.yml`, `website.yml`, `site.yml`, `destroy.yml` |
+| `ex3-db-web/files/` | used by both: the table (`demo.sql`), the page (`index.php`), the nginx site |

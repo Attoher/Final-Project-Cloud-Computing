@@ -1,0 +1,81 @@
+# mysql.yml - step 2, declarative: db1 runs MySQL (MariaDB, Alpine's MySQL) with the database
+# and the two users. Run it twice: the second run reports changed=0.
+
+- name: MySQL on db1
+  hosts: db
+  become: true
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: SSH answers (a new VM needs a minute)
+      ansible.builtin.wait_for_connection: {timeout: 300}
+
+    - name: MariaDB is installed (PyMySQL for Ansible's mysql modules)
+      community.general.apk:
+        name: [mariadb, mariadb-client, py3-pymysql]
+        update_cache: true
+
+    - name: The system tables exist
+      ansible.builtin.command: /etc/init.d/mariadb setup
+      args:
+        creates: /var/lib/mysql/mysql
+
+    - name: MariaDB accepts network connections (Alpine ships it local only)
+      ansible.builtin.lineinfile:
+        path: /etc/my.cnf.d/mariadb-server.cnf
+        regexp: '^skip-networking'
+        line: '#skip-networking'
+      notify: restart mariadb
+
+    - name: MariaDB listens on every address of the VM
+      ansible.builtin.copy:
+        dest: /etc/my.cnf.d/zz-network.cnf
+        content: |
+          [mysqld]
+          bind-address=0.0.0.0
+        mode: "0644"
+      notify: restart mariadb
+
+    - name: MariaDB runs, now and after a reboot
+      ansible.builtin.service: {name: mariadb, state: started, enabled: true}
+
+    - name: The database exists
+      community.mysql.mysql_db: &root
+        name: "{{ db_name }}"
+        login_user: root
+        login_unix_socket: /run/mysqld/mysqld.sock
+      register: database
+
+    - name: The table file is on db1
+      ansible.builtin.copy: {src: ../files/demo.sql, dest: /root/demo.sql, mode: "0600"}
+
+    - name: The table is loaded, once, when the database is new
+      community.mysql.mysql_db:
+        <<: *root
+        state: import
+        target: /root/demo.sql
+      when: database is changed
+
+    - name: The website's user may read and add messages
+      community.mysql.mysql_user:
+        login_user: root
+        login_unix_socket: /run/mysqld/mysqld.sock
+        name: "{{ app_user }}"
+        host: "{{ tenant_hosts }}"
+        password: "{{ app_password }}"
+        priv: "{{ db_name }}.*:SELECT,INSERT"
+      no_log: true
+
+    - name: The phpMyAdmin login may do everything
+      community.mysql.mysql_user:
+        login_user: root
+        login_unix_socket: /run/mysqld/mysqld.sock
+        name: "{{ admin_user }}"
+        host: "{{ tenant_hosts }}"
+        password: "{{ admin_password }}"
+        priv: "*.*:ALL,GRANT"
+      no_log: true
+
+  handlers:
+    - name: restart mariadb
+      ansible.builtin.service: {name: mariadb, state: restarted}

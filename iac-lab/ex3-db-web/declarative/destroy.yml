@@ -1,0 +1,43 @@
+# destroy.yml - the VMs of vars.yml are gone (their campus ports and addresses go with them).
+# Declarative too: a VM that is already gone is fine. The SSH key stays (example 2 uses it).
+#   ansible-playbook destroy.yml
+
+- name: No VMs of example 3
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Log in
+      ansible.builtin.include_tasks: login.yml
+
+    - name: VMs of the tenant
+      ansible.builtin.uri: {url: "{{ vdc_api }}/tenant/vms", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      register: have_vms
+
+    - name: The VMs are deleted
+      ansible.builtin.uri:
+        url: "{{ vdc_api }}/tenant/vms/{{ item.name }}"
+        method: DELETE
+        headers: "{{ vdc_headers }}"
+        status_code: 202
+      loop: "{{ vms }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: item.name in (have_vms.json | map(attribute='name'))
+      changed_when: true
+      register: deleted
+
+    - name: Wait for the delete jobs
+      ansible.builtin.uri: {url: "{{ vdc_api }}{{ item.json.status_url }}", headers: "{{ vdc_headers }}"}
+      check_mode: false
+      loop: "{{ deleted.results | selectattr('json', 'defined') }}"
+      loop_control: {label: "{{ item.item.name }}"}
+      register: job
+      until: job.json.state in ['finished', 'failed', 'unknown']
+      retries: 60
+      delay: 5
+      failed_when: job.json.state != 'finished'
+
+    - name: Their host keys are forgotten
+      ansible.builtin.file: {path: "{{ playbook_dir }}/../.vdc_known_hosts", state: absent}
