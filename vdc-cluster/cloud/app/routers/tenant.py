@@ -20,6 +20,8 @@ from .. import access
 from ..db import ConsoleSession, Tunnel
 from ..schemas import AccessOut, ConsoleIn, ConsoleOut, KeyIn, KeyOut, TunnelIn, TunnelOut
 from ..schemas import AssociateIn, ExtraIpIn, ExtraIpOut, FloatingIpIn, FloatingIpOut, PortIn, PortOut
+from ..schemas import PlacementPreviewIn, PlacementPreviewOut
+from ..infra import placement as hub_placement
 from .. import network as netsvc
 
 PROV = "Provisioning & configuration"
@@ -135,14 +137,30 @@ def create_vm(body: VmIn, c: Caller = Depends(consumer), s: Session = Depends(ge
     try:
         j = enqueue(s, c, "vm.create", body.name, tasks.create_vm, tenant_id=t.id,
                     name=body.name, tenant=t.name, flavor=f.name, image=body.image, ip=body.ip,
-                    floating_ip=body.floating_ip)
+                    floating_ip=body.floating_ip,
+                    placement=body.placement.model_dump() if body.placement else None)
     except HTTPException:
         s.delete(rec); s.commit()               # nothing was queued: release name and quota
         raise
     rec.job_id = j.id; s.add(rec); s.commit()
+    grp = body.placement.group if body.placement and body.placement.group else ""
     audit(s, c, "vm.create", body.name, "accepted", f"flavor {f.name}, image {body.image}"
-          f"{', floating IP' if body.floating_ip else ''}, job {j.id}")
+          f"{', floating IP' if body.floating_ip else ''}{', group ' + grp if grp else ''}, job {j.id}")
     return Accepted(job=j.id, status_url=f"/tenant/jobs/{j.id}")
+
+
+@router.post("/placement/preview", response_model=PlacementPreviewOut, tags=[PROV],
+             summary="Would a VM fit now? (the node is chosen again when it is created)")
+def placement_preview(body: PlacementPreviewIn, c: Caller = Depends(consumer), s: Session = Depends(get_session)):
+    f = s.get(Flavor, body.flavor)
+    if f is None:
+        raise HTTPException(404, f"no flavor {body.flavor}")
+    p = hub_call(hub_placement.candidates, mem=f.mem_mb, cpus=f.vcpus, disk=f"{f.disk_gb}G", tenant=c.tenant.name,
+                 image=body.image, group=body.placement.group, hints=body.placement.hints)
+    fits = p["node"] is not None
+    reason = None if fits else (p["none"] or f"no node has {f.mem_mb} MB RAM free now")
+    return PlacementPreviewOut(fits=fits, by=p["by"] if fits else None, policy=p["policy"], mode=p["mode"],
+                               reason=reason)
 
 
 @router.get("/vms/{name}", response_model=VmOut, tags=[PROV], summary="One of my VMs, with its power state")

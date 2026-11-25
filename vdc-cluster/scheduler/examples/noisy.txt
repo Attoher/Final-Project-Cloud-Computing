@@ -1,0 +1,7 @@
+# vdc-sched 1
+# hv201 has the most free RAM, but its PC is overloaded: high steal and CPU pressure.
+# hv102 is on a PC that is fine. A good policy should avoid hv201.
+REQUEST name=build1 tenant=tenant-b mem=1024 vcpus=2 disk=8192 image=ubuntu
+NODE name=hv101 host=1 link=local safe=1 why=- age=2 cpus=2 mem_total=1977 reserve=512 booked_mem=704 booked_vcpus=2 guests=2 running=2 tenant_guests=0 host_tenant_guests=0 mem_avail=1150 cpu_busy=55 steal=3 load1=1.1 psi_cpu=4.0 psi_mem=0.0 psi_io=0.5 disk_free=8000 kvm=yes
+NODE name=hv102 host=1 link=local safe=1 why=- age=5 cpus=2 mem_total=1977 reserve=512 booked_mem=192 booked_vcpus=1 guests=1 running=1 tenant_guests=0 host_tenant_guests=0 mem_avail=1500 cpu_busy=12 steal=2 load1=0.2 psi_cpu=0.4 psi_mem=0.0 psi_io=0.1 disk_free=12000 kvm=yes
+NODE name=hv201 host=2 link=wg safe=1 why=- age=4 cpus=4 mem_total=3945 reserve=512 booked_mem=512 booked_vcpus=2 guests=1 running=1 tenant_guests=0 host_tenant_guests=0 mem_avail=3100 cpu_busy=70 steal=42 load1=5.8 psi_cpu=38.0 psi_mem=0.0 psi_io=2.0 disk_free=15000 kvm=yes

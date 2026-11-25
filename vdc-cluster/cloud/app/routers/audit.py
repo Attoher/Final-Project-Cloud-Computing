@@ -60,3 +60,10 @@ def journal(node: str = Query("hub", pattern=r"^[a-z][a-z0-9]{0,7}$"), tool: str
     if tool not in JOURNAL_TOOLS:
         raise HTTPException(422, f"tool must be one of {sorted(JOURNAL_TOOLS)}")
     return hub_call(labhub.hub, "exec", node, "tail", "-n", lines, f"/var/log/lab/commands/{tool}.log")
+
+
+@router.get("/placement", summary="The last placement decisions of the hub's scheduler (read only)")
+def placement_log(n: int = 50):
+    from ..infra import placement as hub_placement
+    from ..services import hub_call
+    return hub_call(hub_placement.log, max(1, min(n, 500)))

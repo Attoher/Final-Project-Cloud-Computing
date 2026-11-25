@@ -45,16 +45,28 @@
 #   hubctl images
 #
 #   hubctl vm add TENANT NAME [NODE] [--image I] [--node N] [--ip A] [--mem MB] [--disk SIZE] [--cpus N]
+#                [--policy P] [--group G] [--hint KEY=VALUE]...
 #                                        address = next free one of the tenant subnet (or --ip);
-#                                        node = Ready node with most free RAM (or NODE / --node)
+#                                        node = the placement policy's choice (SCHED_MODE active), else
+#                                        the Ready node with most free RAM; NODE / --node forces one;
+#                                        --group G: guests of one group are kept apart by the policy
 #   hubctl vm del NAME
 #   hubctl vm info NAME                  image, address, MAC, node, login, SSH port
+#   hubctl vm placement NAME             how the guest's node was chosen (policy, ranking, reasons)
 #   hubctl vm console NAME               (Ctrl-] to leave)
 #   hubctl vm start|stop|reboot NAME     power; a guest stopped here stays off after its node
 #                                        restarts, every other guest is started again (autostart)
 #   hubctl vms
 #   hubctl ports                         campus SSH port of every guest (VM_SSH_PORTS), forwarded
 #                                        by the main PC: ssh -p PORT user@<lab PC>
+#
+#   hubctl place --mem MB [--cpus N] [--disk SIZE] [--tenant T] [--image I] [--policy P] [--group G]
+#                [--hint KEY=VALUE]... [--explain]   where a guest would go now (books nothing)
+#   hubctl sched list                    mode, default policy, plug-ins, tenant policies
+#   hubctl sched input [place options]   the plug-in input for such a request (vdc-sched format)
+#   hubctl sched check POLICY            run a plug-in on the live state and check its answer
+#   hubctl sched log [-n N]              the last placement decisions
+#   hubctl tenant set NAME policy P|default   placement policy for the tenant's guests
 #
 #   hubctl exec NODE CMD...              run a command on a node (hub or spoke)
 #   hubctl apply                         rebuild the hub side of the overlay
@@ -81,6 +93,16 @@ FIP_TABLE=222             # routing table: attached targets leave through the ma
 IMAGES=$S/images          # NAME TYPE MEM DISK USER SHA256 SIZE_MB
 IMGDIR=$S/www/images      # served to the nodes as http://hub:API_PORT/images/NAME.qcow2
 CAPS=$S/caps              # <node>: "MEM_MB CPUS" reported by the agent
+# placement plug-ins (README-scheduler.md): SCHED_MODE off | shadow (decide + log, place by the
+# built-in rule) | active (the plug-in places); policy = plug-in /etc/lab/scheduler.d/<policy>[.*]
+SCHED_DIR=/etc/lab/scheduler.d
+SCHED_MODE=${SCHED_MODE:-off}
+SCHED_DEFAULT=${SCHED_DEFAULT:-spread}
+SCHED_TIMEOUT=${SCHED_TIMEOUT:-5}
+POLICIES=$S/policies      # TENANT POLICY: placement policy per tenant (hubctl tenant set T policy P)
+GROUPS_F=$S/groups        # GUEST GROUP: placement group (vm add --group)
+PLACEMENT=$S/placement    # <guest>: how its node was chosen
+SCHED_LOG=$LAB_LOG/scheduler.log
 KNOWN=$S/known_hosts
 TOKEN_F=$S/token
 LOGF=$LAB_LOG/hub.log
@@ -615,8 +637,24 @@ cmd_tenant() {
       logf "tenant add: $2 $3 $sn"
       echo "tenant $2: VNI $3, subnet $sn, gateway $(gw_of "$sn"), internet ${TENANT_INTERNET:-on}, jump account t-$2, $(wc -l <"$NODES" | tr -d ' ') spoke tunnel(s)" ;;
     set)
-      [ $# -eq 4 ] && [ "$3" = internet ] || die "usage: hubctl tenant set NAME internet on|off"
+      [ $# -eq 4 ] && { [ "$3" = internet ] || [ "$3" = policy ]; } ||
+        die "usage: hubctl tenant set NAME internet on|off | policy POLICY|default"
       has "$TENANTS" "$2" || die "no tenant $2"
+      if [ "$3" = policy ]; then
+        lock
+        [ -e "$POLICIES" ] || : >"$POLICIES"
+        del_line "$POLICIES" "$2"
+        if [ "$4" = default ]; then
+          echo "tenant $2: placement policy default ($SCHED_DEFAULT)"
+        else
+          is_policy "$4" || die "policy: a-z, 0-9, '-', '_'"
+          [ "$4" = builtin ] || [ -n "$(sched_plugin "$4")" ] || die "no plug-in '$4' in $SCHED_DIR (hubctl sched list)"
+          echo "$2 $4" >>"$POLICIES"
+          echo "tenant $2: placement policy $4"
+        fi
+        logf "tenant set: $2 policy $4"
+        exit 0
+      fi
       case $4 in on|off) ;; *) die "internet: on or off" ;; esac
       lock
       awk -v t="$2" -v i="$4" '$1==t {$4=i} {print}' "$TENANTS" >"$TENANTS.tmp" && mv "$TENANTS.tmp" "$TENANTS"
@@ -629,6 +667,7 @@ cmd_tenant() {
       [ -z "$(awk -v t="$2" '$2==t' "$VMS")" ] || die "tenant $2 still has guests"
       lock
       del_line "$TENANTS" "$2"
+      [ ! -e "$POLICIES" ] || del_line "$POLICIES" "$2"
       sync_tenant_nets "$TENANTS"
       cmd_apply
       poke
@@ -1013,16 +1052,251 @@ cmd_image() {
 }
 
 # ---------------------------------------------------------------- guests
-pick_node() {   # MEM -> the "scheduler": Ready node with the most free RAM that fits MEM
+sched_nodes() { if [ "${HUB_SCHEDULABLE:-yes}" = yes ]; then echo hub; fi; awk '{print $1}' "$NODES"; }
+
+builtin_pick() {   # MEM -> the built-in rule: Ready node with the most free RAM that fits MEM (or nothing)
   best="" bestf=-1
-  cands=$(if [ "${HUB_SCHEDULABLE:-yes}" = yes ]; then echo hub; fi; awk '{print $1}' "$NODES")
-  for n in $cands; do
+  for n in $(sched_nodes); do
     is_ready "$n" || continue
     f=$(mem_free "$n")
     if [ "$f" -ge "$1" ] && [ "$f" -gt "$bestf" ]; then best=$n bestf=$f; fi
   done
-  [ -n "$best" ] || die "no Ready node has $1 MB RAM free (hubctl nodes)"
   echo "$best"
+}
+
+# ---------------------------------------------------------------- placement plug-ins
+# A placement policy is a program in SCHED_DIR. It gets the request and every node on stdin
+# (format "vdc-sched 1", README-scheduler.md) and prints CHOICE NODE or NONE REASON, optionally
+# RANK/SKIP lines that explain it. hubctl checks the answer (a node the kit allows: Ready, booked
+# RAM fits) and uses the built-in rule whenever the plug-in fails, so it cannot overfill a node.
+
+sched_tmp() {   # a private temp dir for the decision files (removed when hubctl exits)
+  [ -n "${TMPD:-}" ] && return 0
+  TMPD=$(mktemp -d /tmp/hubctl.XXXXXX)
+  trap 'rm -rf "$TMPD"' EXIT
+  trap 'exit 1' INT TERM HUP PIPE      # so the EXIT trap also runs when a signal ends hubctl
+}
+disk_mb() { case $1 in *G) echo $(( ${1%G} * 1024 )) ;; *M) echo "${1%M}" ;; *) echo "${1:-0}" ;; esac; }
+is_policy() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9_-]{0,23}$'; }
+is_group() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$'; }
+is_hint() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9_]{0,19}=[A-Za-z0-9._:-]{1,40}$'; }
+
+sched_plugin() {   # POLICY -> path of its plug-in, or nothing
+  for f in "$SCHED_DIR/$1" "$SCHED_DIR/$1".*; do
+    if [ -f "$f" ] && [ -x "$f" ]; then echo "$f"; return; fi
+  done
+}
+
+tenant_policy() { [ -e "$POLICIES" ] && field "$POLICIES" "$1" 2 || true; }
+
+sched_policy() {   # EXPLICIT TENANT -> the policy that decides: --policy, else the tenant's, else SCHED_DEFAULT
+  if [ -n "$1" ]; then echo "$1"; return; fi
+  p=$(tenant_policy "$2")
+  echo "${p:-$SCHED_DEFAULT}"
+}
+
+sched_input() {   # TENANT NAME MEM CPUS DISK_MB IMAGE POLICY GROUP "HINTS" -> plug-in input on stdout
+  echo "# vdc-sched 1"
+  echo "REQUEST name=$2 tenant=$1 mem=$3 vcpus=$4 disk=$5 image=$6 policy=$7 group=${8:--}${9:+ $9}"
+  now=$(date +%s)
+  # what the hub knows about each node: NAME READY AGE CPUS MEM_TOTAL
+  for n in $(sched_nodes); do
+    if [ "$n" = hub ]; then
+      echo "hub 1 0 $(nproc 2>/dev/null || echo -) $(mem_total hub)"
+    else
+      if [ -e "$S/seen/$n" ]; then age=$(( now - $(stat -c %Y "$S/seen/$n") )); else age=-; fi
+      if is_ready "$n"; then r=1; else r=0; fi
+      c=$(cut -d' ' -f2 "$CAPS/$n" 2>/dev/null || true)
+      echo "$n $r $age ${c:--} $(mem_total "$n")"
+    fi
+  done >"$TMPD/sched.nodes"
+  [ -e "$POWER" ] || : >"$POWER"
+  [ -e "$GROUPS_F" ] || : >"$GROUPS_F"
+  awk -v t="$1" -v grp="${8:-}" -v need="$3" -v reserve="${GUEST_HOST_RESERVE:-512}" '
+    function host(n,   d) {               # hv<ID><NN> runs on PC <ID>; the hub on the main PC
+      if (n == "hub") return 1
+      if (n ~ /^hv[0-9][0-9][0-9]+$/) { d = substr(n, 3); return substr(d, 1, length(d) - 2) + 0 }
+      return "-"
+    }
+    FILENAME == ARGV[1] { off[$1] = 1; next }                  # power: stopped on purpose
+    FILENAME == ARGV[2] { g[$1] = $2; next }                   # groups
+    FILENAME == ARGV[3] {                                      # vms: GUEST TENANT NODE IMAGE IP MEM MAC CPUS
+      n = $3; guests[n]++; mem[n] += ($6 ? $6 : 192); vc[n] += ($8 ? $8 : 1)
+      if (!($1 in off)) run[n]++
+      if ($2 == t) { tg[n]++; htg[host(n)]++ }
+      if (grp != "" && $2 == t && g[$1] == grp) { gg[n]++; hgg[host(n)]++ }   # groups are per tenant
+      next
+    }
+    {                                                          # nodes: NAME READY AGE CPUS MEM_TOTAL
+      n = $1; h = host(n); free = $5 - reserve - mem[n]
+      if ($2 != 1) { safe = 0; why = "not_ready" (($3 != "-") ? "_seen_" $3 "s_ago" : "_never_seen") }
+      else if (free < need) { safe = 0; why = "booked_ram_" free "<" need }
+      else { safe = 1; why = "-" }
+      printf "NODE name=%s host=%s link=- safe=%d why=%s age=%s cpus=%s mem_total=%d reserve=%d", n, h, safe, why, $3, $4, $5, reserve
+      printf " booked_mem=%d booked_vcpus=%d guests=%d running=%d", mem[n], vc[n], guests[n], run[n]
+      printf " tenant_guests=%d host_tenant_guests=%d group_guests=%d host_group_guests=%d", tg[n], htg[h], gg[n], hgg[h]
+      # telemetry the spokes do not send yet: unknown
+      printf " mem_avail=- cpu_busy=- steal=- load1=- psi_cpu=- psi_mem=- psi_io=- disk_free=- kvm=-\n"
+    }' "$POWER" "$GROUPS_F" "$VMS" "$TMPD/sched.nodes"
+}
+
+# sched_decide TENANT NAME MEM CPUS DISK_MB IMAGE POLICY GROUP "HINTS"
+# -> writes the decision to $TMPD/sched.out ("vdc-sched" lines + POLICY/MODE/BUILTIN/PLACE),
+#    prints the node to use (nothing: no node), returns 1 when the policy says NONE in active mode
+sched_decide() {
+  out=$TMPD/sched.out
+  : >"$out"
+  policy=$7 plugin="" pchoice="" pnone="" pfail=""
+  builtin=$(builtin_pick "$3")
+  echo "POLICY $policy" >>"$out"; echo "MODE $SCHED_MODE" >>"$out"; echo "BUILTIN ${builtin:--}" >>"$out"
+  if [ "$SCHED_MODE" != off ] && [ "$policy" != builtin ]; then
+    plugin=$(sched_plugin "$policy")
+    if [ -z "$plugin" ]; then
+      pfail="no plug-in '$policy' in $SCHED_DIR"
+    else
+      sched_input "$@" >"$TMPD/sched.in"
+      echo "PLUGIN $plugin" >>"$out"
+      rc=0
+      timeout "$SCHED_TIMEOUT" "$plugin" <"$TMPD/sched.in" >"$TMPD/sched.plug" 2>"$TMPD/sched.err" || rc=$?
+      grep -E '^(CHOICE|NONE|RANK|SKIP)( |$)' "$TMPD/sched.plug" >>"$out" || true
+      pchoice=$(awk '$1 == "CHOICE" {print $2; exit}' "$TMPD/sched.plug")
+      pnone=$(sed -n 's/^NONE *//p' "$TMPD/sched.plug" | head -n 1)
+      if [ -n "$pchoice" ]; then
+        # the kit's own check: the plug-in may only choose a node marked safe=1
+        if ! awk -v c="$pchoice" '$1 == "NODE" && index(" " $0 " ", " name=" c " ") && index(" " $0 " ", " safe=1 ") {f=1} END {exit !f}' \
+            "$TMPD/sched.in"; then
+          pfail="chose $pchoice, which the kit does not allow (not Ready, or booked RAM does not fit)"; pchoice=""
+        fi
+      elif grep -q '^NONE' "$TMPD/sched.plug"; then
+        pnone=${pnone:-no reason given}
+      else
+        case $rc in 124|143) pfail="no answer within ${SCHED_TIMEOUT}s" ;;
+                    *) pfail="no CHOICE or NONE (exit status $rc$(head -n 1 "$TMPD/sched.err" | sed 's/^/: /'))" ;; esac
+      fi
+    fi
+  fi
+  [ -z "$pfail" ] || echo "FALLBACK $pfail" >>"$out"
+  if [ "$SCHED_MODE" = active ] && [ -n "$plugin$pfail" ]; then
+    if [ -n "$pchoice" ]; then echo "PLACE $pchoice plugin" >>"$out"; echo "$pchoice"; return 0; fi
+    if [ -n "$pnone" ] && [ -z "$pfail" ]; then echo "PLACE - none" >>"$out"; return 1; fi
+  fi
+  if [ -n "$builtin" ]; then echo "PLACE $builtin builtin" >>"$out"; echo "$builtin"
+  else echo "PLACE - none" >>"$out"; fi
+  return 0
+}
+
+sched_record() {   # GUEST TENANT MEM -> scheduler.log line + $PLACEMENT/<guest>
+  out=$TMPD/sched.out
+  mkdir -p "$PLACEMENT"; chmod 700 "$PLACEMENT"
+  { echo "GUEST $1 tenant=$2 mem=$3 time=$(date '+%F %T')"; cat "$out"; } >"$PLACEMENT/$1"
+  p=$(sed -n 's/^PLACE //p' "$out")
+  echo "$(date '+%F %T') $1 tenant=$2 mem=$3 policy=$(sed -n 's/^POLICY //p' "$out") mode=$SCHED_MODE" \
+    "place=${p% *} by=${p#* } plugin=$(awk '$1 == "CHOICE" {print $2; f = 1} $1 == "NONE" && !f {print "NONE"; f = 1} END {if (!f) print "-"}' "$out")" \
+    "builtin=$(sed -n 's/^BUILTIN //p' "$out")$(sed -n 's/^FALLBACK / fallback=/p' "$out" | tr ' ' '_' | sed 's/^_/ /')" \
+    >>"$SCHED_LOG" 2>/dev/null || true
+}
+
+pick_node() {   # TENANT NAME MEM CPUS DISK_MB IMAGE POLICY GROUP "HINTS" -> node (under the lock)
+  if ! node=$(sched_decide "$@"); then
+    sched_record "$2" "$1" "$3"
+    die "placement policy $7: $(sed -n 's/^NONE *//p' "$TMPD/sched.out" | head -n 1)"
+  fi
+  sched_record "$2" "$1" "$3"
+  [ -n "$node" ] || die "no Ready node has $3 MB RAM free (hubctl nodes)"
+  echo "$node"
+}
+
+place_args() {   # parses the options of place / sched input into globals
+  pt="-" pg="-" pmem="" pcpus=1 pdisk="" pimg="" ppol="" pgrp="" phints="" pexplain=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --tenant) pt=${2:?}; shift ;;
+      --name) pg=${2:?}; shift ;;
+      --mem) pmem=${2:?}; shift ;;
+      --cpus) pcpus=${2:?}; shift ;;
+      --disk) pdisk=${2:?}; shift ;;
+      --image) pimg=${2:?}; shift ;;
+      --policy) ppol=${2:?}; shift ;;
+      --group) pgrp=${2:?}; shift ;;
+      --hint) is_hint "${2:?}" || die "--hint KEY=VALUE: key a-z0-9_, value without spaces"; phints="$phints hint_$2"; shift ;;
+      --explain) pexplain=1 ;;
+      *) die "unknown option $1 (hubctl place --mem MB [--cpus N] [--disk SIZE] [--tenant T] [--policy P] [--group G] [--hint K=V])" ;;
+    esac
+    shift
+  done
+  if [ -z "$pmem" ] && [ -n "$pimg" ]; then pmem=$(field "$IMAGES" "$pimg" 3); fi
+  if [ -z "$pdisk" ] && [ -n "$pimg" ]; then pdisk=$(field "$IMAGES" "$pimg" 4); fi
+  is_num "${pmem:-x}" || die "--mem MB (or --image with a default size)"
+  is_num "$pcpus" || die "--cpus: a number"
+  [ -z "$ppol" ] || is_policy "$ppol" || die "--policy: a-z, 0-9, '-', '_'"
+  [ -z "$pgrp" ] || is_group "$pgrp" || die "--group: a-z, 0-9, '-'"
+  ppol=$(sched_policy "$ppol" "$pt")
+  phints=${phints# }
+}
+
+cmd_place() {
+  sched_tmp
+  place_args "$@"
+  lock
+  sched_decide "$pt" "$pg" "$pmem" "$pcpus" "$(disk_mb "${pdisk:-0}")" "${pimg:--}" "$ppol" "$pgrp" "$phints" >/dev/null || true
+  flock -u 9
+  if [ "$pexplain" = 1 ]; then cat "$TMPD/sched.out"
+  else
+    p=$(sed -n 's/^PLACE //p' "$TMPD/sched.out")
+    case $p in
+      "- none") echo "no node: $(sed -n 's/^NONE *//p' "$TMPD/sched.out" | head -n 1)" ;;
+      *) echo "${p% *}  (by the ${p#* } rule; policy $ppol, mode $SCHED_MODE)" ;;
+    esac
+  fi
+}
+
+cmd_sched() {
+  sched_tmp
+  case ${1:-list} in
+    list)
+      echo "mode      $SCHED_MODE   (cluster.conf SCHED_MODE: off | shadow | active)"
+      echo "default   $SCHED_DEFAULT   (SCHED_DEFAULT; 'builtin' = most free RAM)"
+      echo "timeout   ${SCHED_TIMEOUT}s"
+      echo "plug-ins in $SCHED_DIR:"
+      found=0
+      for f in "$SCHED_DIR"/*; do
+        [ -f "$f" ] || continue
+        found=1
+        n=${f##*/}; n=${n%.*}
+        printf '  %-12s %s%s\n' "$n" "$f" "$( [ -x "$f" ] || echo '   (not executable)')"
+      done
+      [ "$found" = 1 ] || echo "  (none)"
+      if [ -s "$POLICIES" ]; then
+        echo "tenant policies:"
+        while read -r t p; do [ -n "$t" ] && printf '  %-16s %s\n' "$t" "$p"; done <"$POLICIES"
+      fi ;;
+    input) shift; place_args "$@"
+      sched_input "$pt" "$pg" "$pmem" "$pcpus" "$(disk_mb "${pdisk:-0}")" "${pimg:--}" "$ppol" "$pgrp" "$phints" ;;
+    check)
+      [ -n "${2:-}" ] && is_policy "$2" || die "usage: hubctl sched check POLICY"
+      f=$(sched_plugin "$2")
+      [ -n "$f" ] || die "no executable plug-in '$2' in $SCHED_DIR"
+      sched_input - check 256 1 1024 - "$2" "" "" >"$TMPD/sched.in"
+      rc=0
+      timeout "$SCHED_TIMEOUT" "$f" <"$TMPD/sched.in" >"$TMPD/sched.plug" 2>"$TMPD/sched.err" || rc=$?
+      bad=$(grep -vE '^(CHOICE|NONE|RANK|SKIP)( |$)' "$TMPD/sched.plug" | grep -v '^[[:space:]]*$' | head -n 1 || true)
+      c=$(awk '$1 == "CHOICE" {print $2; exit}' "$TMPD/sched.plug")
+      problems=""
+      case $rc in 124|143) problems="$problems; no answer within ${SCHED_TIMEOUT}s" ;; 126|127) problems="$problems; cannot run it (interpreter missing? $(head -n 1 "$TMPD/sched.err"))" ;; esac
+      if [ -z "$c" ] && ! grep -q '^NONE' "$TMPD/sched.plug"; then problems="$problems; neither CHOICE nor NONE"; fi
+      if [ -n "$c" ] && ! awk -v c="$c" '$1 == "NODE" && index(" " $0 " ", " name=" c " ") && index(" " $0 " ", " safe=1 ") {f=1} END {exit !f}' "$TMPD/sched.in"; then
+        problems="$problems; chose $c, which the kit does not allow"
+      fi
+      [ -z "$bad" ] || problems="$problems; unknown output line: $bad"
+      cat "$TMPD/sched.plug"
+      if [ -n "$problems" ]; then echo "FAIL $2: ${problems#; }"; head -n 5 "$TMPD/sched.err" | sed 's/^/  stderr: /'; exit 1; fi
+      echo "ok   $2 answers on the live state (${c:-NONE})" ;;
+    log)
+      n=20
+      if [ "${2:-}" = -n ]; then n=${3:?}; is_num "$n" || die "-n: a number"; fi
+      if [ -s "$SCHED_LOG" ]; then tail -n "$n" "$SCHED_LOG"; else echo "(no placements yet)"; fi ;;
+    *) die "usage: hubctl sched list | input [place options] | check POLICY | log [-n N]" ;;
+  esac
 }
 
 new_mac() {   # unused 52:54:01:xx:xx:xx
@@ -1035,9 +1309,12 @@ new_mac() {   # unused 52:54:01:xx:xx:xx
 cmd_vm_add() {   # TENANT NAME [NODE] [--image I] [--node N] [--ip A] [--mem MB] [--disk SIZE] [--cpus N]
   [ $# -ge 2 ] || die "usage: hubctl vm add TENANT NAME [NODE] [--image I] [--ip A] [--mem MB] [--disk SIZE] [--cpus N]"
   t=$1 g=$2; shift 2
-  node="" img="" ip="" mem="" disk="" cpus=1
+  node="" img="" ip="" mem="" disk="" cpus=1 policy="" group="" hints=""
   while [ $# -gt 0 ]; do
     case $1 in
+      --policy) policy=${2:?}; is_policy "$policy" || die "--policy: a-z, 0-9, '-', '_'"; shift ;;
+      --group) group=${2:?}; is_group "$group" || die "--group: a-z, 0-9, '-'"; shift ;;
+      --hint) is_hint "${2:?}" || die "--hint KEY=VALUE: key a-z0-9_, value without spaces"; hints="$hints hint_$2"; shift ;;
       --image) img=${2:?}; shift ;;
       --node) node=${2:?}; shift ;;
       --ip) ip=${2:?}; shift ;;
@@ -1060,15 +1337,23 @@ cmd_vm_add() {   # TENANT NAME [NODE] [--image I] [--node N] [--ip A] [--mem MB]
   is_num "$mem" && is_num "$cpus" || die "--mem / --cpus: numbers"
   printf '%s' "$disk" | grep -Eq '^[0-9]+[MG]$' || die "--disk: e.g. 10G"
   sn=$(tenant_subnet "$t")
+  sched_tmp
+  policy=$(sched_policy "$policy" "$t")
 
   # schedule + allocate under the lock, create outside it, roll back on failure
   lock
   if has "$VMS" "$g"; then die "guest $g exists"; fi
   if [ -n "$node" ]; then
     [ "$node" = hub ] || has "$NODES" "$node" || die "no node $node"
+    f=$(mem_free "$node")
+    [ "$f" -ge "$mem" ] || echo "warning: $node has $f MB RAM free by the bookings, $g asks for $mem MB (forced with --node)" >&2
+    printf 'POLICY %s\nMODE %s\nPLACE %s forced\n' "$policy" "$SCHED_MODE" "$node" >"$TMPD/sched.out"
+    sched_record "$g" "$t" "$mem"
   else
-    node=$(pick_node "$mem")
+    node=$(pick_node "$t" "$g" "$mem" "$cpus" "$(disk_mb "$disk")" "$img" "$policy" "$group" "${hints# }")
   fi
+  [ -e "$GROUPS_F" ] || : >"$GROUPS_F"
+  if [ -n "$group" ]; then echo "$g $group" >>"$GROUPS_F"; fi
   if [ -n "$ip" ]; then ip_check "$t" "$ip"; else ip=$(ip_alloc "$t") || die "tenant $t: no free address in $sn"; fi
   mac=$(new_mac)
   echo "$g $t $node $img $ip $mem $mac $cpus" >>"$VMS"
@@ -1087,7 +1372,10 @@ cmd_vm_add() {   # TENANT NAME [NODE] [--image I] [--node N] [--ip A] [--mem MB]
   else
     run_on "$node" "lab-agent sync >/dev/null; lab-guest $args" && ok=1 || ok=0
   fi
-  if [ "$ok" = 0 ]; then lock; del_line "$VMS" "$g"; ports_sync; die "creating $g on $node failed (address $ip released)"; fi
+  if [ "$ok" = 0 ]; then
+    lock; del_line "$VMS" "$g"; del_line "$GROUPS_F" "$g"; rm -f "$PLACEMENT/$g"; ports_sync
+    die "creating $g on $node failed (address $ip released)"
+  fi
   case $itype in
     none) echo "note: image type 'none' gets no seed - $ip is reserved but must be configured inside the guest" ;;
     *) echo "login on the console: $iuser / ${GUEST_PASSWORD:-vdclab}   (hubctl vm console $g)"
@@ -1277,12 +1565,19 @@ cmd_vm() {
       lock
       del_line "$VMS" "$2"
       [ ! -e "$POWER" ] || del_line "$POWER" "$2"
+      [ ! -e "$GROUPS_F" ] || del_line "$GROUPS_F" "$2"
+      rm -f "$PLACEMENT/$2"
       ports_sync
       net_prune
       guest_dhcp
       fip_route
       fw_apply
       logf "vm del: $2 (address, SSH port and tenant ports released, floating IP detached)" ;;
+    placement)
+      [ $# -eq 2 ] || die "usage: hubctl vm placement NAME"
+      has "$VMS" "$2" || die "no guest $2"
+      if [ -s "$PLACEMENT/$2" ]; then cat "$PLACEMENT/$2"
+      else echo "no placement record for $2 (placed before the scheduler kept one)"; fi ;;
     info)
       [ $# -eq 2 ] || die "usage: hubctl vm info NAME"
       has "$VMS" "$2" || die "no guest $2"
@@ -1346,6 +1641,8 @@ case ${1:-help} in
     lock; ports_sync; flock -u 9
     printf '%-14s %-12s %-16s %s\n' GUEST TENANT ADDRESS PORT
     awk 'NR == FNR {p[$1] = $2; next} ($1 in p) {printf "%-14s %-12s %-16s %s\n", $1, $2, $5, p[$1]}' "$PORTS" "$VMS" ;;
+  place) shift; cmd_place "$@" ;;
+  sched) shift; cmd_sched "$@" ;;
   exec) shift; [ $# -ge 2 ] || die "usage: hubctl exec NODE CMD..."; n=$1; shift; run_on "$n" "$*" ;;
   apply) lock; cmd_apply ;;
   init) cmd_init ;;

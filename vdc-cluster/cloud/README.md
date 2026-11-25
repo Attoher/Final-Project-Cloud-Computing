@@ -113,6 +113,8 @@ they may use, what it costs, and what happened.
 | `GET /tenant/vms/{name}` · `DELETE` | Provisioning | one of my VMs; delete it (`202`) |
 | `POST /tenant/vms/{name}/start` · `/stop` · `/reboot` | Provisioning | power (`202` + job); a stopped VM stays off, and is not metered |
 | `GET /tenant/jobs` · `/{id}` | Provisioning | my jobs |
+| `POST /tenant/vms` `{"placement": {"group": "web", "hints": {...}}}` | Provisioning | a group whose VMs the placement policy keeps apart, up to 4 hints (README-scheduler.md) |
+| `POST /tenant/placement/preview` | Provisioning | would a VM fit now, and by which rule (no node names) |
 | `GET /provider/tenants` · `POST` | Business support | all tenants; onboard one |
 | `GET/PATCH/DELETE /provider/tenants/{name}` | Business support | one tenant; off-board (refused while it has VMs) |
 | `PUT /provider/tenants/{name}/quota` | Business support | contract management |
@@ -126,6 +128,10 @@ they may use, what it costs, and what happened.
 | `GET /provider/vms` · `DELETE /{name}` | Provisioning | VMs of all tenants with their node |
 | `POST /provider/vms/{name}/start` · `/stop` · `/reboot` | Provisioning | power of any VM |
 | `GET /provider/jobs` · `/{id}` | Provisioning | all jobs |
+| `GET /provider/placement` · `/log` | Provisioning | the hub's scheduler: mode, default policy, plug-ins, tenant policies; the decisions |
+| `POST /provider/placement/candidates` | Provisioning | where a VM would go now, with the policy's ranking and reasons |
+| `PUT /provider/tenants/{name}/placement` `{"policy": "spread"}` | Provisioning | a tenant's placement policy (`default`: SCHED_DEFAULT) |
+| `GET /provider/vms/{name}/placement` | Provisioning | how a VM's node was chosen |
 | `GET /tenant/access` | Access | my gateway, internet, jump host; per guest its campus SSH port (`ssh -p 460xx user@<lab PC>`) and the `ssh -J` alternative; a `~/.ssh/config` |
 | `GET /tenant/keys` · `POST` · `DELETE /{id}` | Access | my SSH keys: jump host login, put into new guests |
 | `POST /tenant/vms/{name}/console` | Access | web console (ttyd) of my VM: open the returned URL; `direct_url` + `direct_login` reach ttyd on the campus address; `{"public": true}` adds a `public_url` through a tunnel |
@@ -147,6 +153,7 @@ they may use, what it costs, and what happened.
 | `GET /audit/reports/{tenant}` | Auditor | contract, usage, VMs, activity, refusals, cost |
 | `GET /audit/metering` | Auditor | usage of every tenant |
 | `GET /audit/journal?node=&tool=&lines=` | Auditor | what the cluster really ran (the kit's command journal) |
+| `GET /audit/placement?n=` | Auditor | the placement decisions of the hub |
 | `GET /carrier/underlay` | Carrier | full-MTU path to the hub, node reachability |
 | `GET /carrier/floating-ips` | Carrier | the edge addresses: floating IP pool and what each one carries |
 
@@ -251,11 +258,11 @@ Or open `http://10.20.1.1:36100/docs`, press **Authorize**, log in as any user, 
 
 `tests/` runs the whole story against a stand-in hub (`tests/fakehub.py`), with its own
 temporary database.
-That story is onboarding, isolation, quotas, a failing job, metering, the auditor's view, and
-extra addresses, ports and floating IPs:
+That story is onboarding, isolation, quotas, a failing job, metering, the auditor's view,
+extra addresses, ports and floating IPs, and placement:
 
 ```sh
-sudo ./cluster.sh cloud install --dev && sudo ./cluster.sh cloud test     # 56 passed
+sudo ./cluster.sh cloud install --dev && sudo ./cluster.sh cloud test     # 66 passed
 ```
 
 ## What is not here yet (needs small changes to the kit)

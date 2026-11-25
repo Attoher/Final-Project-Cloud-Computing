@@ -1,0 +1,6 @@
+# vdc-sched 1
+# hv301 joined a moment ago: no telemetry yet ("-"). hv101 has telemetry.
+# A plug-in must not crash on "-" and should decide what an unknown value is worth.
+REQUEST name=lab1 tenant=tenant-c mem=512 vcpus=1 disk=2048 image=cirros
+NODE name=hv101 host=1 link=local safe=1 why=- age=5 cpus=2 mem_total=1977 reserve=512 booked_mem=704 booked_vcpus=2 guests=2 running=2 tenant_guests=0 host_tenant_guests=0 mem_avail=1100 cpu_busy=30 steal=2 load1=0.5 psi_cpu=1.0 psi_mem=0.0 psi_io=0.2 disk_free=8000 kvm=yes
+NODE name=hv301 host=3 link=wg safe=1 why=- age=- cpus=2 mem_total=1977 reserve=512 booked_mem=0 booked_vcpus=0 guests=0 running=0 tenant_guests=0 host_tenant_guests=0 mem_avail=- cpu_busy=- steal=- load1=- psi_cpu=- psi_mem=- psi_io=- disk_free=- kvm=yes

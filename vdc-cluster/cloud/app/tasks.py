@@ -3,18 +3,26 @@
 from sqlmodel import Session
 
 from .db import Flavor, Vm, engine
-from .infra import cluster as hub_cluster, images as hub_images, vms as hub_vms
+from .infra import cluster as hub_cluster, images as hub_images, placement as hub_placement, vms as hub_vms
 from .infra.labhub import LabError
 from .services import refresh_edge
 
 
-def create_vm(name, tenant, flavor, image, ip=None, floating_ip=False):
+def create_vm(name, tenant, flavor, image, ip=None, floating_ip=False, placement=None):
+    placement = placement or {}
     with Session(engine) as s:
         f = s.get(Flavor, flavor)
         rec = s.get(Vm, name)
         try:
             out = hub_vms.create(tenant=tenant, name=name, image=image, ip=ip,
-                                 mem=f.mem_mb, cpus=f.vcpus, disk=f"{f.disk_gb}G")
+                                 mem=f.mem_mb, cpus=f.vcpus, disk=f"{f.disk_gb}G",
+                                 group=placement.get("group"), hints=placement.get("hints"))
+            try:                           # how the hub chose the node, for the job's result
+                p = hub_placement.of_vm(name)
+                if p:
+                    out["placement"] = dict(policy=p["policy"], mode=p["mode"], by=p["by"], fallback=p["fallback"])
+            except LabError:
+                pass
             if rec:
                 rec.status, rec.error = "active", ""
             if floating_ip:                # the VM is up either way; a failure here is noted on it

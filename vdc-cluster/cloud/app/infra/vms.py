@@ -32,10 +32,13 @@ def get(name, **kw):
 
 
 @expose("vms.create", async_only=True)
-def create(tenant, name, image=None, node=None, ip=None, mem=None, cpus=None, disk=None, **kw):
+def create(tenant, name, image=None, node=None, ip=None, mem=None, cpus=None, disk=None,
+           group=None, hints=None, policy=None, **kw):
     """POST /controllersvc/vms.create/async
        {"tenant":"tenant-a","name":"a1","image":"ubuntu","mem":1024}
-       address and node are chosen by the hub unless given"""
+       address and node are chosen by the hub unless given; group / hints / policy go to the
+       hub's placement policy (README-scheduler.md)"""
+    from .placement import placement_args
     args = ["vm", "add", check("name", tenant, "tenant"), check("name", name)]
     if image:
         args += ["--image", check("name", image, "image")]
@@ -49,6 +52,7 @@ def create(tenant, name, image=None, node=None, ip=None, mem=None, cpus=None, di
         args += ["--cpus", check("num", cpus, "cpus")]
     if disk:
         args += ["--disk", check("size", disk, "disk")]
+    args += placement_args(group, hints, policy)
     hub(*args)
     return get(name)
 

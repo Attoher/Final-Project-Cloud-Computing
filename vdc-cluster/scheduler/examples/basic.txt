@@ -1,0 +1,7 @@
+# vdc-sched 1
+# Three spokes on two PCs and the hub, all healthy. A tenant asks for a 1 GB VM.
+REQUEST name=web1 tenant=tenant-a mem=1024 vcpus=1 disk=4096 image=alpine
+NODE name=hub host=1 link=local safe=1 why=- age=0 cpus=2 mem_total=1977 reserve=512 booked_mem=192 booked_vcpus=1 guests=1 running=1 tenant_guests=0 host_tenant_guests=1 mem_avail=1300 cpu_busy=20 steal=1 load1=0.3 psi_cpu=0.5 psi_mem=0.0 psi_io=0.1 disk_free=9000 kvm=yes
+NODE name=hv101 host=1 link=local safe=1 why=- age=4 cpus=2 mem_total=1977 reserve=512 booked_mem=704 booked_vcpus=2 guests=2 running=2 tenant_guests=1 host_tenant_guests=1 mem_avail=1100 cpu_busy=35 steal=2 load1=0.6 psi_cpu=1.5 psi_mem=0.0 psi_io=0.2 disk_free=8000 kvm=yes
+NODE name=hv102 host=1 link=local safe=1 why=- age=6 cpus=2 mem_total=1977 reserve=512 booked_mem=0 booked_vcpus=0 guests=0 running=0 tenant_guests=0 host_tenant_guests=1 mem_avail=1750 cpu_busy=3 steal=1 load1=0.0 psi_cpu=0.0 psi_mem=0.0 psi_io=0.0 disk_free=9500 kvm=yes
+NODE name=hv201 host=2 link=wg safe=1 why=- age=3 cpus=4 mem_total=3945 reserve=512 booked_mem=1024 booked_vcpus=2 guests=1 running=1 tenant_guests=0 host_tenant_guests=0 mem_avail=2700 cpu_busy=15 steal=1 load1=0.5 psi_cpu=0.3 psi_mem=0.0 psi_io=0.1 disk_free=15000 kvm=yes

@@ -22,6 +22,10 @@ class FakeHub:
         self.tports = {}               # campus port -> (proto, tenant, target, to)
         self.fips = {}                 # fip -> (tenant, target or "-")
         self.pool = [f"10.28.84.{i}" for i in range(200, 204)]
+        self.policies = {}             # tenant -> placement policy
+        self.placements = {}           # guest -> "hubctl vm placement" text
+        self.sched_mode = "shadow"
+        self.plugins = ["firstfit", "spread"]
 
     # labhub._run replacement
     def run(self, argv, timeout=0):
@@ -138,6 +142,22 @@ class FakeHub:
             del self.fips[a[2]]; return "back in the pool\n"
         return None
 
+    def place(self, a):
+        """hubctl place ... --explain: the least loaded node, NONE above 4000 MB"""
+        opt = dict(zip(a[0::2], a[1::2]))
+        self.last_place = a
+        mem = int(opt.get("--mem", "192"))
+        pol = opt.get("--policy") or self.policies.get(opt.get("--tenant", "-"), "spread")
+        load = {n: sum(1 for v in self.vms.values() if v["node"] == n) for n, _, _ in self.nodes}
+        ranked = sorted(load, key=lambda n: (load[n], n))
+        head = f"POLICY {pol}\nMODE {self.sched_mode}\n"
+        if mem > 4000:
+            return head + f"BUILTIN -\nPLUGIN /etc/lab/scheduler.d/{pol}.sh\nNONE no node fits ({mem} MB)\n" \
+                   + "".join(f"SKIP {n} booked RAM 1500 MB free < {mem} MB\n" for n in ranked) + "PLACE - none\n"
+        return head + f"BUILTIN {ranked[0]}\nPLUGIN /etc/lab/scheduler.d/{pol}.sh\nCHOICE {ranked[0]}\n" \
+            + "".join(f"RANK {n} {80 - 10 * i}.0 mem={60 - 5 * i} cpu=50 spread=100\n" for i, n in enumerate(ranked)) \
+            + f"PLACE {ranked[0]} builtin\n"
+
     def hubctl(self, a):
         if a and a[0] in ("ip", "port", "fip", "fips"):
             out = self.network(a)
@@ -157,7 +177,33 @@ class FakeHub:
         if a[:2] == ["tenant", "set"]:
             if a[2] not in self.tenants:
                 raise labhub.LabError(f"no tenant {a[2]}")
+            if a[3] == "policy":
+                if a[4] == "default":
+                    self.policies.pop(a[2], None); return f"tenant {a[2]}: placement policy default (spread)\n"
+                if a[4] not in self.plugins + ["builtin"]:
+                    raise labhub.LabError(f"no plug-in '{a[4]}' in /etc/lab/scheduler.d (hubctl sched list)")
+                self.policies[a[2]] = a[4]; return f"tenant {a[2]}: placement policy {a[4]}\n"
             self.internet[a[2]] = a[4]; return f"tenant {a[2]}: internet {a[4]}\n"
+        if a[:1] == ["place"]:
+            return self.place(a[1:])
+        if a[:2] == ["vm", "placement"]:
+            if a[2] not in self.vms:
+                raise labhub.LabError(f"no guest {a[2]}")
+            return self.placements.get(a[2], f"no placement record for {a[2]} (placed before the scheduler kept one)\n")
+        if a[:2] == ["sched", "list"]:
+            out = [f"mode      {self.sched_mode}   (cluster.conf SCHED_MODE: off | shadow | active)",
+                   "default   spread   (SCHED_DEFAULT; 'builtin' = most free RAM)", "timeout   5s",
+                   "plug-ins in /etc/lab/scheduler.d:"]
+            out += [f"  {p:12} /etc/lab/scheduler.d/{p}.sh" for p in self.plugins]
+            if self.policies:
+                out.append("tenant policies:")
+                out += [f"  {t:16} {p}" for t, p in self.policies.items()]
+            return "\n".join(out) + "\n"
+        if a[:2] == ["sched", "log"]:
+            return "".join(f"2026-11-25 08:00:0{i % 10} {g} tenant={self.vms[g]['tenant']} mem={self.vms[g]['mem']} "
+                           f"policy=spread mode={self.sched_mode} place={self.vms[g]['node']} by=builtin "
+                           f"plugin={self.vms[g]['node']} builtin={self.vms[g]['node']}\n"
+                           for i, g in enumerate(self.vms) if g in self.placements)
         if a[:2] == ["key", "add"]:
             import base64, hashlib
             t, k = a[2], " ".join(a[3:])
@@ -190,6 +236,8 @@ class FakeHub:
         if a[:2] == ["vm", "add"]:
             t, name = a[2], a[3]
             opt = dict(zip(a[4::2], a[5::2]))
+            hints = [a[i + 1] for i, x in enumerate(a) if x == "--hint"]
+            self.last_add = dict(group=opt.get("--group"), hints=hints, policy=opt.get("--policy"))
             if t not in self.tenants:
                 raise labhub.LabError(f"no tenant {t}")
             if name.startswith("boom"):
@@ -201,6 +249,11 @@ class FakeHub:
             self.vms[name] = dict(tenant=t, node=node, image=opt.get("--image", "cirros"), ip=ip,
                                   mem=opt.get("--mem", "192"), cpus=opt.get("--cpus", "1"),
                                   mac=f"52:54:01:00:00:{len(self.vms) + 1:02x}", state="running")
+            pol = opt.get("--policy") or self.policies.get(t, "spread")
+            self.placements[name] = (f"GUEST {name} tenant={t} mem={self.vms[name]['mem']} time=2026-11-25 08:00:00\n"
+                                     f"POLICY {pol}\nMODE {self.sched_mode}\nBUILTIN {node}\n"
+                                     f"PLUGIN /etc/lab/scheduler.d/{pol}.sh\nCHOICE {node}\n"
+                                     f"RANK {node} 80.0 mem=60 cpu=50 spread=100\nPLACE {node} builtin\n")
             return ""
         if a[:2] == ["vm", "del"]:
             if a[2] not in self.vms:

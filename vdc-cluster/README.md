@@ -21,6 +21,11 @@ underlay network. `hubctl` runs on the hub and manages tenants, addresses and gu
 of both there is an optional REST API with logins for providers, tenants and auditors (see
 [The cloud API](#the-cloud-api)).
 
+PCs in another subnet join through WireGuard, and the lab can come back by itself after a
+reboot: both are described in [README-remote-autostart.md](README-remote-autostart.md). Which node
+a guest goes to can be decided by a placement policy of your own:
+[README-scheduler.md](README-scheduler.md).
+
 
 ## What you need
 
@@ -86,6 +91,8 @@ have separate bridges with no router between them, even on the same spoke.
 Addresses start at .10 of the subnet (.1 to .9 are kept free). Use `--ip` to pick one yourself,
 and `hubctl ips tenant-a` to see what is taken and what comes next. The hub places each guest on
 the Ready spoke with the most free RAM, unless you name a spoke: `hubctl vm add tenant-a a3 hv102`.
+A placement policy can take that decision instead (`SCHED_MODE=active`); by default it only logs
+where it would have put each guest: see [README-scheduler.md](README-scheduler.md).
 
 To remove things:
 
@@ -427,9 +434,10 @@ sudo ./cluster.sh cloud start         # prints the address, e.g. http://10.20.1.
 sudo ./cluster.sh cloud admin         # the provider login: admin and a generated password
 ```
 
-`cloud status` shows whether it runs, `cloud logs worker` follows a log, `cloud stop` stops it,
-and `cloud enable` installs systemd services so it comes back after a reboot. After a reboot,
-start the hub again with `cluster.sh up`.
+`cloud status` shows whether it runs, `cloud logs worker` follows a log, and `cloud stop` stops
+it. To have the hub, the spokes and the API back after a reboot, use `autostart on` (see
+[README-remote-autostart.md](README-remote-autostart.md)); `cloud enable` brings back only the
+API.
 
 Open the address in a browser. The page (Swagger UI) lists every call, grouped by CCRA function,
 and lets you try each one.
@@ -556,6 +564,11 @@ If `mtu-check` fails and you can't change the switch, set `UNDERLAY_MTU=1500` an
 Tenants and guests are cluster-wide: `hubctl vm add tenant-a a7` may place a7 on a spoke in
 the next room.
 
+A PC that can't reach this switch, for example one in another building or campus subnet, joins
+through WireGuard instead of an uplink NIC (`host export FILE --remote ID`, then
+`host init ID --wg <main PC address>`). See
+[README-remote-autostart.md](README-remote-autostart.md).
+
 
 ## Addresses
 
@@ -661,8 +674,12 @@ Updating a running cluster); the `CLOUD_*` lines only need `cloud restart`.
 | `CLOUD_PORT` | 36100 | the cloud API |
 | `CLOUD_QUEUE` | redis | the API's job queue: `redis` (private instance) or `sqlite` (no Redis at all) |
 | `CLOUD_TUNNELS`, `CLOUD_TUNNEL_HOURS`, `CLOUD_TUNNELS_PER_TENANT` | yes, 8, 2 | Cloudflare quick tunnels |
+| `CLOUD_AUTOSTART` | last | whether `boot` starts the cloud API: `last` (if it ran before), `yes`, `no` |
+| `SCHED_MODE`, `SCHED_DEFAULT`, `SCHED_TIMEOUT` | shadow, spread, 5 | placement policy: off / shadow / active, the default plug-in, its time limit |
+| `WG_PORT`, `WG_NET`, `WG_KEEPALIVE` | 45820, 10.19.0, 25 | WireGuard for PCs in another subnet |
 
-Settings that differ per PC (host ID, uplink NIC) are in `host.conf`, written by `host init`.
+Settings that differ per PC (host ID, uplink NIC or `WG_ENDPOINT`) are in `host.conf`, written
+by `host init`.
 
 
 ## Updating a running cluster
@@ -698,7 +715,7 @@ by side, or delete it to remove the lab:
 
 | Folder | Contents |
 |---|---|
-| `state/` | SSH key, join token, VM disks and sockets; the cloud API's Python environment, database, private Redis and cloudflared (`state/cloud/`); Packer's plugins and ISO cache (`state/packer/`); temporary files (`state/tmp/`) |
+| `state/` | SSH key, join token, VM disks and sockets, WireGuard keys (`state/wg/`); the cloud API's Python environment, database, private Redis and cloudflared (`state/cloud/`); Packer's plugins and ISO cache (`state/packer/`); temporary files (`state/tmp/`) |
 | `images/` | the built hub and spoke images |
 | `logs/` | every log |
 | `host.conf` | this PC's identity (multi-PC) |
@@ -722,6 +739,8 @@ firewall rule only exists in the kernel. These are added while the lab runs and 
 | the attached floating IPs on the campus NIC (listed in `state/edge.fips`) | `edge up`, `edge sync` | `edge down`, `edge sync` once detached |
 | `net.ipv4.ip_forward=1` (needed for the forwards) | `edge up` | `edge down`, `net-down` (back to its old value) |
 | three systemd units for the cloud API | `cloud enable` (optional) | `cloud disable` |
+| systemd unit `vdc-cluster.service` (boot and shutdown with the PC) | `autostart on` (optional) | `autostart off` |
+| WireGuard `vdc-wg`, VXLAN ports `vdc-vx<ID>`, iptables `INPUT` rules for them (PCs in another subnet) | `net-up` | `net-down` |
 
 ## Command reference
 
@@ -741,6 +760,10 @@ firewall rule only exists in the kernel. These are added while the lab runs and 
 | `capture NAME [FILTER]` | tcpdump on a VM's network port |
 | `logs`, `logs tail NAME`, `logs collect`, `logs commands [TOOL]` | logs and the command journal |
 | `host init ID [NIC]`, `host show`, `host export` | multi-PC setup |
+| `host init ID --wg ADDRESS`, `host export FILE --remote ID`, `host remote add\|del ID`, `host remote list` | PCs in another subnet, through WireGuard |
+| `boot`, `shutdown` | start what ran before a reboot; power everything off cleanly |
+| `sched list\|log\|input\|check`, `sched install FILE`, `sched remove P`, `sched mode off\|shadow\|active` | placement policies (README-scheduler.md) |
+| `autostart on\|off\|status` | `boot` and `shutdown` with the PC's power (systemd) |
 | `net-up`, `net-down`, `mtu-check` | the underlay network |
 | `edge up\|down\|status\|sync` | main PC: the campus ports to the hub and the guests, floating IPs, routes to tenant subnets |
 | `update [all\|hub\|spokes]` | bring changed lab scripts and settings to the running VMs |

@@ -1,0 +1,14 @@
+# vdc-sched 1
+# A burst of requests for simulate.py: a class of three tenants creating their lab VMs.
+REQUEST name=a-web1 tenant=tenant-a mem=512 vcpus=1 disk=4096 image=alpine
+REQUEST name=a-web2 tenant=tenant-a mem=512 vcpus=1 disk=4096 image=alpine
+REQUEST name=a-db1 tenant=tenant-a mem=1024 vcpus=2 disk=8192 image=ubuntu
+REQUEST name=b-web1 tenant=tenant-b mem=512 vcpus=1 disk=4096 image=alpine
+REQUEST name=b-k8s-cp1 tenant=tenant-b mem=1024 vcpus=2 disk=8192 image=alpine
+REQUEST name=b-k8s-w1 tenant=tenant-b mem=1024 vcpus=2 disk=8192 image=alpine
+REQUEST name=b-k8s-w2 tenant=tenant-b mem=1024 vcpus=2 disk=8192 image=alpine
+REQUEST name=c-test1 tenant=tenant-c mem=192 vcpus=1 disk=1024 image=cirros
+REQUEST name=c-test2 tenant=tenant-c mem=192 vcpus=1 disk=1024 image=cirros
+REQUEST name=c-app1 tenant=tenant-c mem=768 vcpus=1 disk=4096 image=alpine
+REQUEST name=c-app2 tenant=tenant-c mem=768 vcpus=1 disk=4096 image=alpine
+REQUEST name=a-big1 tenant=tenant-a mem=1536 vcpus=2 disk=10240 image=ubuntu

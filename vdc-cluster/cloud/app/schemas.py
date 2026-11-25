@@ -1,5 +1,6 @@
 # schemas.py - request and response bodies. The patterns repeat the kit's own rules
 # (lib.sh), so a value that would break hubctl is refused with a 422 before any call.
+import re
 from datetime import datetime
 from ipaddress import IPv4Network
 from typing import Literal, Optional
@@ -245,12 +246,107 @@ class ImageOut(BaseModel):
 
 
 # ---------------------------------------------------------------- VMs
+# ---------------------------------------------------------------- placement (the hub's scheduler)
+GROUP = r"^[a-z0-9][a-z0-9-]{0,31}$"
+HINT_KEY = r"^[a-z][a-z0-9_]{0,19}$"
+HINT_VALUE = r"^[A-Za-z0-9._:-]{1,40}$"
+POLICY = r"^[a-z][a-z0-9_-]{0,23}$"
+
+
+class PlacementIn(BaseModel):
+    group: Optional[str] = Field(None, pattern=GROUP, examples=["web"],
+                                 description="guests of one group (of this tenant) are kept on different nodes where the policy can")
+    hints: dict[str, str] = Field(default_factory=dict, examples=[{"prefer_host": "2"}],
+                                  description="up to 4 KEY: VALUE for the placement policy (soft; a policy may ignore them)")
+
+    @field_validator("hints")
+    @classmethod
+    def _hints(cls, v):
+        if len(v) > 4:
+            raise ValueError("at most 4 hints")
+        for k, x in v.items():
+            if not re.match(HINT_KEY, k) or not re.match(HINT_VALUE, str(x)):
+                raise ValueError(f"hint {k}={x}: key a-z0-9_ (max 20), value A-Za-z0-9._:- (max 40)")
+        return v
+
+
+class PlacementPreviewIn(BaseModel):
+    flavor: str = Field("tiny", pattern=NAME)
+    image: str = Field("cirros", pattern=NAME)
+    placement: PlacementIn = Field(default_factory=PlacementIn)
+
+
+class PlacementPreviewOut(BaseModel):
+    fits: bool                        # a node would take it now (no promise: decided again at creation)
+    by: Optional[str] = None          # plugin | builtin: which rule would place it
+    policy: Optional[str] = None
+    mode: Optional[str] = None        # off | shadow | active
+    reason: Optional[str] = None      # why not, when it does not fit
+
+
+class CandidatesIn(BaseModel):
+    mem_mb: int = Field(ge=64, le=999999)
+    vcpus: int = Field(1, ge=1, le=64)
+    disk_gb: Optional[int] = Field(None, ge=1, le=99999)
+    tenant: Optional[str] = Field(None, pattern=NAME, description="counts this tenant's guests and uses its policy")
+    image: Optional[str] = Field(None, pattern=NAME)
+    policy: Optional[str] = Field(None, pattern=POLICY, description="omit: the tenant's policy, else SCHED_DEFAULT")
+    placement: PlacementIn = Field(default_factory=PlacementIn)
+
+
+class RankOut(BaseModel):
+    node: str
+    score: Optional[float] = None
+    parts: dict[str, float | str] = {}
+
+
+class SkipOut(BaseModel):
+    node: str
+    reason: str
+
+
+class PlacementOut(BaseModel):
+    guest: Optional[str] = None
+    time: Optional[str] = None
+    policy: Optional[str] = None
+    mode: Optional[str] = None
+    node: Optional[str] = None        # where it goes / went (None: nowhere)
+    by: Optional[str] = None          # plugin | builtin | forced | none
+    builtin: Optional[str] = None     # what the built-in rule chose
+    plugin: Optional[str] = None
+    choice: Optional[str] = None      # what the policy chose (shadow mode: logged only)
+    none: Optional[str] = None        # the policy's reason when no node fits
+    fallback: Optional[str] = None    # why the policy was not used
+    rank: list[RankOut] = []
+    skip: list[SkipOut] = []
+
+
+class PluginOut(BaseModel):
+    name: str
+    file: str
+    executable: bool = True
+
+
+class SchedulerOut(BaseModel):
+    mode: Optional[str] = None
+    default: Optional[str] = None
+    timeout_s: Optional[int] = None
+    plugins: list[PluginOut] = []
+    tenants: dict[str, str] = {}      # tenant -> its policy
+
+
+class TenantPolicyIn(BaseModel):
+    policy: str = Field(pattern=r"^([a-z][a-z0-9_-]{0,23})$", examples=["binpack", "default"],
+                        description="a plug-in on the hub, 'builtin', or 'default' (SCHED_DEFAULT)")
+
+
 class VmIn(BaseModel):
     name: str = Field(pattern=NAME, examples=["a1"], description="unique in the whole cluster")
     flavor: str = Field("tiny", pattern=NAME)
     image: str = Field("cirros", pattern=NAME)
     ip: Optional[str] = Field(None, description="omit: next free address of the tenant subnet")
     floating_ip: bool = Field(False, description="also book a floating IP and attach it to the new VM")
+    placement: Optional[PlacementIn] = Field(None, description="optional: a group to spread, hints for the policy")
 
 
 class VmOut(BaseModel):

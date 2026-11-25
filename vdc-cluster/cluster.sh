@@ -22,6 +22,17 @@
 #   ./cluster.sh update [all|hub|spokes] copy changed lab scripts into the running VMs (no rebuild)
 #   ./cluster.sh edge up|down|status|sync  main PC: campus ports to the hub and guests, tenant routes
 #
+# after a reboot (README-remote-autostart.md):
+#   ./cluster.sh boot                    start what ran before: underlay, hub, spokes, edge, cloud API
+#   ./cluster.sh shutdown                power everything off cleanly; boot brings it back
+#   ./cluster.sh autostart on|off|status boot/shutdown from a systemd unit at power on/off
+#
+# placement of guests (README-scheduler.md):
+#   ./cluster.sh sched list|log|input|check   what the hub's scheduler has, did, would get
+#   ./cluster.sh sched install FILE [POLICY]  a placement plug-in: checked, kept in the kit, on the hub
+#   ./cluster.sh sched remove POLICY
+#   ./cluster.sh sched mode off|shadow|active shadow: log the policy's choice, place by the built-in rule
+#
 # cloud API (cloud/, main PC): NIST CCRA REST API for providers, tenants and auditors
 #   ./cluster.sh cloud install [--dev]   own Python environment, Redis, cloudflared, secrets in state/cloud/
 #   ./cluster.sh cloud start|stop|restart|status
@@ -32,8 +43,11 @@
 #
 # multi-PC:
 #   ./cluster.sh host init ID [NIC]      this PC's identity -> host.conf (ID 1 = main PC)
+#   ./cluster.sh host init ID --wg ADDR  a PC on another subnet: WireGuard to the main PC at ADDR
 #   ./cluster.sh host show
-#   ./cluster.sh host export [FILE]      bundle for another PC: kit + spoke image + token + key
+#   ./cluster.sh host export [FILE] [--remote ID]  bundle for another PC: kit + spoke image + token
+#                                        + key (--remote: plus PC ID's WireGuard key)
+#   ./cluster.sh host remote add|del ID | list   main PC: the PCs that join through WireGuard
 #   ./cluster.sh mtu-check [IP]          do UNDERLAY_MTU frames reach IP (default: the hub)?
 #   ./cluster.sh net-up | net-down       just the underlay bridge (+ uplink NIC)
 #
@@ -46,7 +60,7 @@ KIT=$PWD
 mkdir -p "$KIT/state/tmp" 2>/dev/null && export TMPDIR=$KIT/state/tmp
 # shellcheck source=cluster.conf
 . ./cluster.conf
-HOST_ID=1 HOST_ROLE=main UPLINK_NIC=""
+HOST_ID=1 HOST_ROLE=main UPLINK_NIC="" WG_ENDPOINT=""
 # shellcheck disable=SC1091
 if [ -f host.conf ]; then . ./host.conf; fi
 ST=$KIT/state
@@ -68,6 +82,15 @@ pid_of() { local p=$VMS/$1.pid; [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null
 running() { pid_of "$1" >/dev/null; }
 vm_names() { local f; for f in "$VMS"/*.env; do [ -e "$f" ] && basename "$f" .env; done | sort -V; }
 vm_role() { sed -n 's/^ROLE=//p' "$VMS/$1.env"; }
+# what should run after a reboot ('boot'): WANT= in each VM's env, state/<edge|cloud>.want.
+# 'start'/'up' say up, 'stop' says down; 'shutdown' (KEEP_WANT=1) leaves them as they are.
+vm_wanted() { ! grep -qx 'WANT=down' "$VMS/$1.env" 2>/dev/null; }
+vm_want() {   # NAME up|down
+  [ "${KEEP_WANT:-0}" = 1 ] || [ ! -f "$VMS/$1.env" ] && return 0
+  sed -i '/^WANT=/d' "$VMS/$1.env"; echo "WANT=$2" >>"$VMS/$1.env"
+}
+want_set() { [ "${KEEP_WANT:-0}" = 1 ] || { mkdir -p "$ST"; echo "$2" >"$ST/$1.want"; }; }
+want_get() { cat "$ST/$1.want" 2>/dev/null || true; }
 elapsed() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
 step() { LAB_STEP=$*; export LAB_STEP; }     # "why" of the next commands, in the journal
 spoke_name() { printf 'hv%d%02d' "$HOST_ID" "$1"; }
@@ -104,6 +127,10 @@ check_host() {
   case $IP_MODE in static|dhcp) ;; *) die "IP_MODE must be static or dhcp (cluster.conf)" ;; esac
   if [ "$IP_MODE" = static ] && [ "$UNDERLAY_PREFIX" != 16 ]; then
     die "IP_MODE=static uses the 10.x.<host>.<spoke> plan and needs UNDERLAY_PREFIX=16"
+  fi
+  if [ -n "$WG_ENDPOINT" ]; then
+    [ "$HOST_ROLE" = worker ] || die "WG_ENDPOINT (host.conf) is for remote PCs; the main PC is the other end"
+    [ -z "$UPLINK_NIC" ] || die "host.conf has both UPLINK_NIC and WG_ENDPOINT: a PC joins either by switch or by WireGuard"
   fi
 }
 
@@ -178,6 +205,7 @@ cmd_net_up() {
     ip link set "$UPLINK_NIC" master "$UNDERLAY_BR"
     echo "uplink $UPLINK_NIC bridged into $UNDERLAY_BR"
   fi
+  wg_up
   bridge_fw_allow
   echo "$UNDERLAY_BR up: $LABPC_IP/$UNDERLAY_PREFIX mtu $UNDERLAY_MTU"
   local other
@@ -190,6 +218,7 @@ cmd_net_up() {
 cmd_net_down() {
   step "remove the underlay bridge"
   if [ -n "$UPLINK_NIC" ] && [ "${UPLINK_NIC%%.*}" != "$UPLINK_NIC" ]; then ip link del "$UPLINK_NIC" 2>/dev/null || true; fi
+  wg_down
   ip link del "$UNDERLAY_BR" 2>/dev/null || true
   bridge_fw_remove
   edge_clear
@@ -212,6 +241,170 @@ cmd_mtu_check() {
   echo "  frames there, or set UNDERLAY_MTU=1500 TENANT_MTU=1450 in cluster.conf on EVERY PC"
   echo "  and rebuild the images (./cluster.sh build)."
   return 1
+}
+
+# ---------------------------------------------------------------- remote PCs (WireGuard)
+# A PC on another campus subnet can't plug into the underlay switch. Its br-under is joined to
+# the main PC's br-under through a VXLAN port carried inside WireGuard instead:
+#
+#   remote PC  br-under - vdc-vx1 = vdc-wg ==(UDP WG_PORT over campus)== vdc-wg = vdc-vx<ID> - br-under  main PC
+#
+# To the hub and the spokes it is the same underlay as with UPLINK_NIC: same addresses, same
+# join. Tunnel addresses are WG_NET.<host ID> (main PC .1). Keys are in state/wg/pc<ID>.key|.pub;
+# the main PC makes each remote PC's key pair, keeps its public key as a peer, and puts the
+# private key into that PC's host bundle (host export FILE --remote ID).
+: "${WG_PORT:=45820}" "${WG_NET:=10.19.0}" "${WG_KEEPALIVE:=25}"
+WG_IF=vdc-wg
+WG_DIR=$ST/wg
+VX_PORT=4789
+wg_ip() { echo "$WG_NET.$1"; }
+wg_mtu() { echo $((UNDERLAY_MTU + 100)); }   # a whole underlay frame + VXLAN; campus may fragment the outer packet
+wg_need() {
+  command -v wg >/dev/null || die "the WireGuard tools are missing on this PC: apt install wireguard-tools"
+}
+wg_peers() {   # host IDs of the remote PCs known on the main PC
+  local f id
+  for f in "$WG_DIR"/pc*.pub; do
+    [ -e "$f" ] || continue
+    id=${f##*/pc}; id=${id%.pub}
+    if [ "$id" != 1 ]; then echo "$id"; fi
+  done | sort -n
+}
+wg_keypair() {   # ID -> state/wg/pc<ID>.key + .pub (an existing key is kept)
+  mkdir -p "$WG_DIR"; chmod 700 "$WG_DIR"
+  if [ ! -s "$WG_DIR/pc$1.key" ]; then
+    step "WireGuard key pair for PC $1"
+    (umask 077; wg genkey >"$WG_DIR/pc$1.key")
+  fi
+  wg pubkey <"$WG_DIR/pc$1.key" >"$WG_DIR/pc$1.pub"
+}
+wg_dev() {   # vdc-wg: the kernel's WireGuard, or wireguard-go where the kernel has none
+  local i
+  ip link show "$WG_IF" >/dev/null 2>&1 && return 0
+  step "WireGuard interface $WG_IF"
+  if ip link add "$WG_IF" type wireguard 2>/dev/null; then return 0; fi
+  command -v wireguard-go >/dev/null ||
+    die "this kernel has no WireGuard module: use Linux 5.6 or newer, or apt install wireguard-go"
+  mkdir -p "$LOGS"
+  rm -f "/run/wireguard/$WG_IF.sock"          # left over from a wireguard-go that was killed
+  LOG_LEVEL=error wireguard-go "$WG_IF" >>"$LOGS/wireguard.log" 2>&1 ||
+    die "wireguard-go did not start (logs/wireguard.log)"
+  for i in $(seq 20); do ip link show "$WG_IF" >/dev/null 2>&1 && break; sleep 0.2; done
+  ip link show "$WG_IF" >/dev/null 2>&1 || die "wireguard-go did not create $WG_IF (logs/wireguard.log)"
+  echo "  $WG_IF  userspace WireGuard (wireguard-go): this kernel has no WireGuard module"
+}
+vx_port() {   # NAME VNI LOCAL REMOTE: a port of br-under whose frames go to REMOTE inside vdc-wg
+  local n=$1 cur
+  cur=$(ip -d -o link show "$n" 2>/dev/null || true)
+  # field by field: some iproute2 builds (Ubuntu) print extra fields in between
+  if ! { grep -q "vxlan id $2 " <<<"$cur" && grep -q " remote $4 " <<<"$cur" && grep -q " local $3 " <<<"$cur" &&
+         grep -q " dev $WG_IF " <<<"$cur"; }; then
+    step "VXLAN port $n of $UNDERLAY_BR: underlay frames to $4 inside $WG_IF (VNI $2)"
+    ip link del "$n" 2>/dev/null || true
+    ip link add "$n" type vxlan id "$2" local "$3" remote "$4" dstport "$VX_PORT" dev "$WG_IF"
+  fi
+  step "$n: port of $UNDERLAY_BR, MTU $UNDERLAY_MTU"
+  ip link set "$n" mtu "$UNDERLAY_MTU" master "$UNDERLAY_BR" up
+}
+# the PC's own firewall (ufw, firewalld: INPUT policy DROP) would drop the tunnel
+WG_FW_RULES=("-i $WG_IF -p udp --dport $VX_PORT")
+wg_fw_allow() {
+  local r rules=("${WG_FW_RULES[@]}")
+  command -v iptables >/dev/null || return 0
+  if [ "$HOST_ROLE" = main ]; then rules+=("-p udp --dport $WG_PORT"); fi
+  for r in "${rules[@]}"; do
+    # shellcheck disable=SC2086
+    iptables -C INPUT $r -m comment --comment vdc-cluster -j ACCEPT 2>/dev/null && continue
+    step "host firewall: let the remote-PC tunnel in (iptables INPUT $r)"
+    # shellcheck disable=SC2086
+    iptables -I INPUT 1 $r -m comment --comment vdc-cluster -j ACCEPT ||
+      echo "warning: could not add the iptables INPUT rule '$r': the firewall may block the tunnel"
+  done
+}
+wg_fw_remove() {
+  local r
+  command -v iptables >/dev/null || return 0
+  for r in "${WG_FW_RULES[@]}" "-p udp --dport $WG_PORT"; do
+    # shellcheck disable=SC2086
+    while iptables -D INPUT $r -m comment --comment vdc-cluster -j ACCEPT 2>/dev/null; do :; done
+  done
+}
+vx_ports() { ip -o link show 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); if ($2 ~ /^vdc-vx/) print $2}'; }
+
+wg_up() {   # main PC: a peer + VXLAN port per remote PC; remote PC: its tunnel to the main PC
+  local id ids pub want=" " p n ep
+  if [ "$HOST_ROLE" = main ]; then
+    ids=$(wg_peers | tr '\n' ' ')
+    if [ -z "$ids" ]; then wg_down; return 0; fi
+    wg_need; wg_keypair 1; wg_dev
+    step "WireGuard on the main PC: UDP $WG_PORT for the remote PCs"
+    wg set "$WG_IF" listen-port "$WG_PORT" private-key "$WG_DIR/pc1.key"
+    ip addr replace "$(wg_ip 1)/24" dev "$WG_IF"
+    ip link set "$WG_IF" mtu "$(wg_mtu)" up
+    for id in $ids; do
+      pub=$(cat "$WG_DIR/pc$id.pub"); want="$want$pub "
+      wg set "$WG_IF" peer "$pub" allowed-ips "$(wg_ip "$id")/32"
+      vx_port "vdc-vx$id" "$id" "$(wg_ip 1)" "$(wg_ip "$id")"
+    done
+    # peers and ports of PCs removed with 'host remote del'
+    for p in $(wg show "$WG_IF" peers); do
+      case $want in *" $p "*) ;; *) step "drop the WireGuard peer of a removed PC"; wg set "$WG_IF" peer "$p" remove ;; esac
+    done
+    for n in $(vx_ports); do
+      case " $ids " in *" ${n#vdc-vx} "*) ;; *) step "remove $n (PC removed)"; ip link del "$n" ;; esac
+    done
+    wg_fw_allow
+    echo "$WG_IF up: $(wg_ip 1), UDP $WG_PORT, remote PC(s): ${ids% }"
+  elif [ -n "$WG_ENDPOINT" ]; then
+    wg_need
+    [ -s "$WG_DIR/pc$HOST_ID.key" ] && [ -s "$WG_DIR/pc1.pub" ] ||
+      die "state/wg/pc$HOST_ID.key or state/wg/pc1.pub missing: get this PC's bundle from the main PC (host export FILE --remote $HOST_ID)"
+    ep=$WG_ENDPOINT
+    case $ep in *:*) ;; *) ep=$ep:$WG_PORT ;; esac
+    wg_dev
+    step "WireGuard to the main PC at $ep"
+    wg set "$WG_IF" private-key "$WG_DIR/pc$HOST_ID.key" peer "$(cat "$WG_DIR/pc1.pub")" \
+      endpoint "$ep" allowed-ips "$(wg_ip 1)/32" persistent-keepalive "$WG_KEEPALIVE"
+    ip addr replace "$(wg_ip "$HOST_ID")/24" dev "$WG_IF"
+    ip link set "$WG_IF" mtu "$(wg_mtu)" up
+    vx_port vdc-vx1 "$HOST_ID" "$(wg_ip "$HOST_ID")" "$(wg_ip 1)"
+    wg_fw_allow
+    echo "$WG_IF up: $(wg_ip "$HOST_ID") -> main PC $ep"
+  fi
+}
+
+wg_down() {
+  local n
+  for n in $(vx_ports); do step "remove $n"; ip link del "$n"; done
+  if ip link show "$WG_IF" >/dev/null 2>&1; then step "remove $WG_IF"; ip link del "$WG_IF"; fi
+  wg_fw_remove
+}
+
+wg_ago() {   # EPOCH -> "12s ago" / never
+  local t=$1 d
+  [ "${t:-0}" -gt 0 ] 2>/dev/null || { echo never; return; }
+  d=$(( $(date +%s) - t ))
+  if [ "$d" -lt 120 ]; then echo "${d}s ago"; elif [ "$d" -lt 7200 ]; then echo "$((d / 60))m ago"; else echo "$((d / 3600))h ago"; fi
+}
+wg_list() {   # the remote PCs, as the main PC sees them
+  local id pub line ep
+  printf '%-4s %-12s %-12s %-24s %-10s %s\n' PC UNDERLAY TUNNEL ENDPOINT HANDSHAKE 'RX / TX'
+  for id in $(wg_peers); do
+    pub=$(cat "$WG_DIR/pc$id.pub")
+    line=$(wg show "$WG_IF" dump 2>/dev/null | awk -v p="$pub" '$1 == p' || true)
+    # shellcheck disable=SC2086
+    set -- $line
+    ep=${3:-none}
+    case $ep in *none*) ep=- ;; esac
+    printf '%-4s %-12s %-12s %-24s %-10s %s\n' "$id" "$(host_ip "$id")" "$(wg_ip "$id")" "$ep" \
+      "$(wg_ago "${5:-0}")" "$(numfmt --to=iec "${6:-0}" 2>/dev/null || echo "${6:-0}") / $(numfmt --to=iec "${7:-0}" 2>/dev/null || echo "${7:-0}")"
+  done
+  ip link show "$WG_IF" >/dev/null 2>&1 || echo "($WG_IF is down: ./cluster.sh net-up)"
+}
+uplink_text() {
+  if [ -n "$WG_ENDPOINT" ]; then echo "WireGuard to $WG_ENDPOINT"
+  elif [ "$HOST_ROLE" = main ] && [ -n "$(wg_peers)" ]; then echo "${UPLINK_NIC:-none}, WireGuard for PC(s) $(wg_peers | tr '\n' ' ')"
+  else echo "${UPLINK_NIC:-none}"; fi
 }
 
 # ---------------------------------------------------------------- VMs
@@ -425,6 +618,9 @@ preflight_hub() {
   bridge_fw_allow              # Docker may have started (and reset FORWARD) since net-up
   if ! hub_reachable; then
     if [ "$HOST_ROLE" = main ]; then hub_diag; die "hub VM runs but does not answer SSH (see diagnosis above)"; fi
+    if [ -n "$WG_ENDPOINT" ]; then
+      die "cannot reach the hub ($HUB_IP) from host $HOST_ID through WireGuard: main PC up and 'host remote list' there shows PC $HOST_ID? UDP $WG_PORT open towards $WG_ENDPOINT? ./cluster.sh host show"
+    fi
     die "cannot reach the hub ($HUB_IP) from host $HOST_ID: main PC up? UPLINK_NIC=${UPLINK_NIC:-<none>} on the same switch/VLAN? try ./cluster.sh mtu-check"
   fi
   echo "hub $HUB_IP reachable"
@@ -441,6 +637,7 @@ cmd_up() {
   else
     echo "== hub"
     [ -f "$VMS/hub.env" ] || vm_create hub hub 52:54:00:20:00:02 "$HUB_MEM" "$HUB_CPUS"
+    vm_want hub up
     vm_start hub
     watch_boot hub
     echo; hub hubctl nodes
@@ -473,7 +670,11 @@ cmd_spoke_add() {
 cmd_start() {   # NAME|all
   local n names hubs=() spokes=()
   if [ "$1" = all ]; then names=$(vm_names); else names=$1; fi
-  for n in $names; do [ "$(vm_role "$n")" = hub ] && hubs+=("$n") || spokes+=("$n"); done
+  for n in $names; do
+    [ -f "$VMS/$n.env" ] || die "no VM $n"
+    vm_want "$n" up
+    if [ "$(vm_role "$n")" = hub ]; then hubs+=("$n"); else spokes+=("$n"); fi
+  done
   if [ ${#hubs[@]} -gt 0 ]; then
     if vm_start hub; then watch_boot hub; fi
   fi
@@ -498,14 +699,14 @@ cmd_rm() {
 }
 
 cmd_list() {
-  echo "host $HOST_ID ($HOST_ROLE), underlay $LABPC_IP, uplink ${UPLINK_NIC:-none}, addressing $IP_MODE"
-  printf '%-8s %-6s %-18s %-14s %s\n' VM ROLE MAC IP STATE
+  echo "host $HOST_ID ($HOST_ROLE), underlay $LABPC_IP, uplink $(uplink_text), addressing $IP_MODE"
+  printf '%-8s %-6s %-18s %-14s %-8s %s\n' VM ROLE MAC IP STATE BOOT
   local n
   for n in $(vm_names); do
     # shellcheck disable=SC1090
     (IP=""; . "$VMS/$n.env"; [ "$ROLE" = hub ] && IP=$HUB_IP
-     printf '%-8s %-6s %-18s %-14s %s\n' "$n" "$ROLE" "$MAC" "${IP:-dhcp}" \
-      "$(running "$n" && echo running || echo stopped)")
+     printf '%-8s %-6s %-18s %-14s %-8s %s\n' "$n" "$ROLE" "$MAC" "${IP:-dhcp}" \
+      "$(running "$n" && echo running || echo stopped)" "$(vm_wanted "$n" && echo start || echo off)")
   done
   echo
   if hub_reachable; then hub hubctl nodes || true; else echo "(hub $HUB_IP not reachable over SSH)"; hub_diag; fi
@@ -622,12 +823,34 @@ cmd_image() {   # add NAME FILE|URL [opts] | list
   esac
 }
 
+check_remote_id() {
+  [[ ${1:-} =~ ^[0-9]+$ ]] && [ "$1" -ge 2 ] && [ "$1" -le 254 ] || die "a remote PC's host ID is 2..254"
+}
+remote_add() {   # ID: key pair + peer on the main PC (again: keeps the keys)
+  check_remote_id "$1"
+  wg_need
+  wg_keypair 1
+  wg_keypair "$1"
+  echo "PC $1: WireGuard peer $(cat "$WG_DIR/pc$1.pub") (tunnel $(wg_ip "$1"), underlay $(host_ip "$1"))"
+  if ip link show "$UNDERLAY_BR" >/dev/null 2>&1; then wg_up; else echo "(the tunnel comes up with ./cluster.sh net-up or up)"; fi
+}
+
 cmd_host() {
   case ${1:-show} in
     init)
-      local id=${2:-} nic=${3:-} role ip
-      [[ $id =~ ^[0-9]+$ ]] && [ "$id" -ge 1 ] && [ "$id" -le 254 ] || die "usage: $0 host init ID(1..254) [UPLINK_NIC]"
+      shift
+      local id="" nic="" wgep="" role ip
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --wg) [ -n "${2:-}" ] || die "usage: $0 host init ID --wg MAIN_PC_ADDRESS[:PORT]"; wgep=$2; shift 2 ;;
+          -*) die "usage: $0 host init ID [UPLINK_NIC | --wg MAIN_PC_ADDRESS[:PORT]]" ;;
+          *) if [ -z "$id" ]; then id=$1; elif [ -z "$nic" ]; then nic=$1; else die "usage: $0 host init ID [UPLINK_NIC | --wg ADDRESS]"; fi; shift ;;
+        esac
+      done
+      [[ $id =~ ^[0-9]+$ ]] && [ "$id" -ge 1 ] && [ "$id" -le 254 ] || die "usage: $0 host init ID(1..254) [UPLINK_NIC | --wg MAIN_PC_ADDRESS]"
       if [ "$id" = 1 ]; then role=main; else role=worker; fi
+      [ -z "$wgep" ] || [ "$role" = worker ] || die "--wg is for remote PCs (ID 2..254); the main PC is the other end"
+      [ -z "$wgep" ] || [ -z "$nic" ] || die "a PC joins either through UPLINK_NIC or through --wg, not both"
       ip=$(host_ip "$id")
       if [ -n "$nic" ]; then ip link show "${nic%%.*}" >/dev/null 2>&1 || die "no interface ${nic%%.*}"; fi
       cat >host.conf <<EOF
@@ -636,31 +859,72 @@ HOST_ID=$id
 HOST_ROLE=$role
 LABPC_IP=$ip
 UPLINK_NIC=$nic
+WG_ENDPOINT=$wgep
 EOF
-      echo "host.conf: host $id ($role), underlay $ip, uplink ${nic:-none}"
+      echo "host.conf: host $id ($role), underlay $ip, uplink $(if [ -n "$wgep" ]; then echo "WireGuard to $wgep"; else echo "${nic:-none}"; fi)"
       echo "spokes here: $(HOST_ID=$id; spoke_name 1) $(HOST_ID=$id; spoke_ip 1), $(HOST_ID=$id; spoke_name 2) $(HOST_ID=$id; spoke_ip 2), ...  MACs $(HOST_ID=$id; spoke_mac 1) ..."
+      if [ -n "$wgep" ] && { [ ! -s "$WG_DIR/pc$id.key" ] || [ ! -s "$WG_DIR/pc1.pub" ]; }; then
+        echo "warning: this folder has no WireGuard key for PC $id: unpack the bundle made with 'host export FILE --remote $id' here"
+      fi
       if [ "$role" = worker ]; then
-        [ -n "$nic" ] || echo "warning: a worker without UPLINK_NIC cannot reach the hub (host init $id <NIC>)"
+        [ -n "$nic$wgep" ] || echo "warning: a worker without UPLINK_NIC or --wg cannot reach the hub (host init $id <NIC>)"
         echo "next: sudo ./cluster.sh net-up && sudo ./cluster.sh mtu-check && sudo ./cluster.sh spoke add"
       fi ;;
     show)
-      echo "host $HOST_ID ($HOST_ROLE)  underlay $LABPC_IP  uplink ${UPLINK_NIC:-none}"
+      echo "host $HOST_ID ($HOST_ROLE)  underlay $LABPC_IP  uplink $(uplink_text)"
       echo "spokes      $(spoke_name 1) .. $(spoke_name 99)   MACs $(spoke_mac 1) ..   hub $HUB_IP"
       if [ "$IP_MODE" = static ]; then echo "addresses   static: $(spoke_ip 1) .. $(spoke_ip 99)/$UNDERLAY_PREFIX"
       else echo "addresses   DHCP from the hub ($DHCP_START - $DHCP_END)"; fi
+      if [ -n "$WG_ENDPOINT" ]; then
+        local hs
+        hs=$(wg show "$WG_IF" latest-handshakes 2>/dev/null | awk '{print $2; exit}' || true)
+        echo "tunnel      $WG_IF $(wg_ip "$HOST_ID") -> main PC $WG_ENDPOINT, last handshake $(wg_ago "${hs:-0}")"
+      fi
       [ -f host.conf ] || echo "(no host.conf: defaults of a single-PC main host)" ;;
+    remote)
+      [ "$HOST_ROLE" = main ] || die "remote PCs are added on the main PC"
+      case ${2:-list} in
+        add) remote_add "${3:-}"
+             echo "next: sudo ./cluster.sh host export vdc-host-pc$3.tar --remote $3   (then copy it to PC $3)" ;;
+        del)
+          check_remote_id "${3:-}"
+          [ -e "$WG_DIR/pc$3.pub" ] || die "PC $3 is not a remote PC here (host remote list)"
+          rm -f "$WG_DIR/pc$3.key" "$WG_DIR/pc$3.pub"
+          if ip link show "$UNDERLAY_BR" >/dev/null 2>&1; then wg_up; fi
+          echo "PC $3 removed: its tunnel is closed and its key no longer works"
+          echo "its spokes stay in the hub's list as NotReady until: ./cluster.sh hubctl node del <name>" ;;
+        list) wg_list ;;
+        *) die "usage: $0 host remote add ID | del ID | list" ;;
+      esac ;;
     export)
       [ "$HOST_ROLE" = main ] || die "export from the main PC"
-      local f=${2:-vdc-host-bundle.tar}
+      shift
+      local f="" rid="" extra=()
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --remote) check_remote_id "${2:-}"; rid=$2; shift 2 ;;
+          -*) die "usage: $0 host export [FILE] [--remote ID]" ;;
+          *) f=$1; shift ;;
+        esac
+      done
+      f=${f:-vdc-host-bundle${rid:+-pc$rid}.tar}
       [ -f images/spoke.qcow2 ] || die "images/spoke.qcow2 missing (./cluster.sh build spoke)"
       [ -s "$ST/token" ] || die "run ./cluster.sh init first"
-      tar -cf "$f" --owner=0 --group=0 cluster.conf cluster.sh README.md common hub spoke image \
-        images/spoke.qcow2 state/token state/id_lab state/id_lab.pub
+      if [ -n "$rid" ]; then
+        remote_add "$rid"
+        extra=(state/wg/pc1.pub "state/wg/pc$rid.key" "state/wg/pc$rid.pub")
+      fi
+      tar -cf "$f" --owner=0 --group=0 cluster.conf cluster.sh README*.md common hub spoke image \
+        images/spoke.qcow2 state/token state/id_lab state/id_lab.pub "${extra[@]}"
       chmod 600 "$f"
-      echo "bundle $f ($(du -h "$f" | cut -f1)) - contains the join token and lab SSH key, keep it private"
+      echo "bundle $f ($(du -h "$f" | cut -f1)) - contains the join token and lab SSH key${rid:+ and the WireGuard key of PC $rid}, keep it private"
       echo "on the other PC:  mkdir vdc-cluster && tar xf $(basename "$f") -C vdc-cluster && cd vdc-cluster"
-      echo "                  sudo ./cluster.sh host init <ID> <UPLINK_NIC>" ;;
-    *) die "usage: $0 host init ID [NIC] | show | export [FILE]" ;;
+      if [ -n "$rid" ]; then
+        echo "                  sudo ./cluster.sh host init $rid --wg $(edge_addr || echo '<main PC campus address>')"
+      else
+        echo "                  sudo ./cluster.sh host init <ID> <UPLINK_NIC>"
+      fi ;;
+    *) die "usage: $0 host init ID [NIC | --wg ADDRESS] | show | export [FILE] [--remote ID] | remote add|del|list" ;;
   esac
 }
 
@@ -829,6 +1093,7 @@ cmd_edge() {
       if [ "$1" = up ]; then
         step "edge: campus $i -> hub and guests, from $EDGE_ALLOW"
         edge_clear          # the campus address or EDGE_ALLOW may have changed
+        want_set edge up
       fi
       # the one kernel setting the edge changes: remembered, and restored by 'edge down'
       [ -f "$ST/edge.ip_forward" ] || cat /proc/sys/net/ipv4/ip_forward >"$ST/edge.ip_forward"
@@ -854,6 +1119,7 @@ cmd_edge() {
       edge_clear
       ip route flush proto "$EDGE_RT_PROTO" 2>/dev/null || true
       edge_forward_restore
+      want_set edge down
       echo "edge down: forwards and tenant routes removed" ;;
     status)
       i=$(edge_if || true); a=$(edge_addr || true)
@@ -885,6 +1151,7 @@ cmd_edge() {
 UPDATE_HUB='set -e; K=/tmp/kit-update
 cp -a $K/common/rootfs/. /; cp -a $K/hub/rootfs/. /
 chmod 755 /usr/local/sbin/* /etc/init.d/lab-* /usr/local/lib/lab/cgi.sh /var/lib/lab/www/cgi-bin/*
+chmod 755 /etc/lab/scheduler.d/* 2>/dev/null || true
 install -m 600 $K/cluster.conf /etc/lab/cluster.env
 /usr/local/lib/lab/lab-trace --install /usr/local/lib/lab/trace.d >/dev/null 2>&1 || true
 export LAB_TRACE_CTX="cluster.sh update"
@@ -932,6 +1199,213 @@ cmd_update() {
   if [ -x "$CVENV/bin/python" ] && cloud_pid api >/dev/null; then echo "== cloud API"; cmd_cloud restart; fi
   [ "$fails" = 0 ] || die "some nodes were not updated"
   echo "done. Existing guests keep their old network settings until recreated (see README: Access to guests)"
+}
+
+# ---------------------------------------------------------------- placement plug-ins
+# The hub decides where a guest goes (hubctl vm add, so also the API). With SCHED_MODE shadow or
+# active it asks a plug-in from hub/rootfs/etc/lab/scheduler.d (on the hub: /etc/lab/scheduler.d).
+# scheduler/ holds the templates, the checker and the simulator (README-scheduler.md).
+SCHED_KIT_DIR=$KIT/hub/rootfs/etc/lab/scheduler.d
+
+cmd_sched() {
+  local f name
+  case ${1:-list} in
+    list|log|input|check) hub_reachable || die "the hub does not answer SSH ($0 list)"; hub hubctl sched "$@" ;;
+    install)
+      f=${2:-}; [ -f "$f" ] || die "usage: $0 sched install FILE [POLICY]"
+      name=${3:-$(basename "$f")}; name=${name%.*}
+      [[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || die "policy name: a-z, 0-9, '-', '_' (from the file name, or give it)"
+      [ "$name" != builtin ] || die "'builtin' is the name of the built-in rule"
+      echo "== check $f against scheduler/examples"
+      chmod +x "$f"
+      "$KIT/scheduler/test-plugin.sh" "$(readlink -f "$f")" || die "fix the plug-in first (README-scheduler.md: Rules)"
+      local ext=""; case $(basename "$f") in *.*) ext=.${f##*.} ;; esac
+      rm -f "$SCHED_KIT_DIR/$name" "$SCHED_KIT_DIR/$name".*
+      install -m 755 "$f" "$SCHED_KIT_DIR/$name$ext"
+      echo "kept in the kit: hub/rootfs/etc/lab/scheduler.d/$name$ext (a rebuilt hub has it too)"
+      if hub_reachable; then
+        step "install placement plug-in $name on the hub"
+        hub "rm -f /etc/lab/scheduler.d/$name /etc/lab/scheduler.d/$name.*; mkdir -p /etc/lab/scheduler.d;
+             cat >/etc/lab/scheduler.d/$name$ext && chmod 755 /etc/lab/scheduler.d/$name$ext" <"$f"
+        echo "== check on the hub, with the live state"
+        hub hubctl sched check "$name" || die "it does not work on the hub (an interpreter missing? python3: apk add python3 on the hub)"
+        echo "use it: SCHED_DEFAULT=$name or 'hubctl tenant set T policy $name' or 'vm add ... --policy $name'"
+      else
+        echo "the hub does not answer: it gets the plug-in with ./cluster.sh update hub"
+      fi ;;
+    remove)
+      name=${2:-}; [[ $name =~ ^[a-z][a-z0-9_-]{0,23}$ ]] || die "usage: $0 sched remove POLICY"
+      [ "$name" != "${SCHED_DEFAULT:-spread}" ] || die "$name is SCHED_DEFAULT in cluster.conf: choose another default first"
+      rm -f "$SCHED_KIT_DIR/$name" "$SCHED_KIT_DIR/$name".*
+      if hub_reachable; then
+        hub "rm -f /etc/lab/scheduler.d/$name /etc/lab/scheduler.d/$name.*"
+        if hub "grep -q ' $name\$' /var/lib/lab/policies 2>/dev/null"; then
+          echo "warning: tenants still use $name (hubctl sched list); their guests are placed by the built-in rule until changed"
+        fi
+      fi
+      echo "placement plug-in $name removed" ;;
+    mode)
+      case ${2:-} in off|shadow|active) ;; *) die "usage: $0 sched mode off|shadow|active" ;; esac
+      if grep -q '^SCHED_MODE=' "$KIT/cluster.conf"; then
+        sed -i "s/^SCHED_MODE=[a-z]*/SCHED_MODE=$2/" "$KIT/cluster.conf"
+      else echo "SCHED_MODE=$2" >>"$KIT/cluster.conf"; fi
+      if hub_reachable; then
+        step "cluster.conf to the hub (SCHED_MODE=$2)"
+        hub "cat >/etc/lab/cluster.env && chmod 600 /etc/lab/cluster.env" <"$KIT/cluster.conf"
+        echo "placement mode $2 (cluster.conf and the hub)"
+      else
+        echo "placement mode $2 in cluster.conf; the hub gets it with ./cluster.sh update hub"
+      fi ;;
+    *) die "usage: $0 sched list | log [-n N] | input OPTIONS | check POLICY | install FILE [POLICY] | remove POLICY | mode off|shadow|active" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- start after a reboot
+# 'boot' brings this PC's part of the lab back after a reboot, as it was before: the underlay
+# (and WireGuard), then on the main PC the hub (followed until Ready), the spokes, the edge and
+# the cloud API. A VM stopped on purpose ('stop NAME') stays off; so do the edge after
+# 'edge down' and the cloud API after 'cloud stop' (CLOUD_AUTOSTART=last). 'shutdown' powers
+# everything off cleanly and leaves those choices as they are. 'autostart on' runs both from a
+# systemd unit at power on and off; without systemd, call them from the PC's own start scripts.
+AUTOSTART_UNIT=/etc/systemd/system/vdc-cluster.service
+: "${CLOUD_AUTOSTART:=last}"
+
+boot_vm() {   # NAME: start one VM; a failure is reported, not fatal (the others still start)
+  if running "$1"; then echo "  $1  already running"; return 1; fi
+  mark_offset "$1"
+  if (vm_start "$1"); then return 0; fi
+  echo "  $1  did not start (logs/vm/$1.qemu.log)"; return 1
+}
+
+cloud_boot() {
+  [ -x "$CVENV/bin/uvicorn" ] || return 0           # not installed on this PC
+  case $CLOUD_AUTOSTART in
+    no)   echo "cloud API: not started (CLOUD_AUTOSTART=no)"; return 0 ;;
+    last) if [ "$(want_get cloud)" != up ]; then
+            echo "cloud API: it was stopped before the reboot, so it stays off (./cluster.sh cloud start)"; return 0
+          fi ;;
+    yes)  ;;
+    *)    echo "warning: CLOUD_AUTOSTART must be last, yes or no (it is '$CLOUD_AUTOSTART'): cloud API not started"; return 0 ;;
+  esac
+  echo
+  (cmd_cloud start) || echo "warning: the cloud API did not start (./cluster.sh cloud logs api)"
+}
+
+cmd_boot() {
+  local n started=()
+  echo "== boot: host $HOST_ID ($HOST_ROLE), uplink $(uplink_text)"
+  cmd_net_up
+  if [ "$HOST_ROLE" = main ] && [ -f "$VMS/hub.env" ]; then
+    echo "== hub"
+    if ! vm_wanted hub; then echo "  hub  stopped on purpose: stays off (./cluster.sh start hub)"
+    elif boot_vm hub; then watch_boot hub || true; fi
+  fi
+  [ -z "$(vm_names | grep -vx hub || true)" ] || echo "== spokes"
+  for n in $(vm_names | grep -vx hub || true); do
+    if ! vm_wanted "$n"; then echo "  $n  stopped on purpose: stays off (./cluster.sh start $n)"; continue; fi
+    if boot_vm "$n"; then started+=("$n"); fi
+  done
+  if [ ${#started[@]} -gt 0 ]; then
+    if hub_reachable; then watch_boot "${started[@]}" || true
+    else echo "the hub ($HUB_IP) does not answer yet: the spokes join by themselves once it does"; fi
+  fi
+  if [ "$HOST_ROLE" = main ] && running hub; then
+    echo
+    if [ "${EDGE:-yes}" = yes ] && [ "$(want_get edge)" != down ]; then (cmd_edge up) || echo "warning: edge up failed"
+    else edge_routes || true; echo "edge: forwards stay off"; fi
+    cloud_boot
+  fi
+  echo; echo "boot done"
+  return 0   # never fail: systemd would stop the unit and with it the VMs that did start
+}
+
+cmd_shutdown() {
+  local n pids=()
+  KEEP_WANT=1
+  echo "== shutdown: host $HOST_ID (what runs now starts again with ./cluster.sh boot)"
+  if [ "$HOST_ROLE" = main ] && [ -x "$CVENV/bin/python" ]; then cmd_cloud stop; fi
+  # spokes together (each gets up to 60 s to power off), the hub last
+  for n in $(vm_names | grep -vx hub || true); do
+    if running "$n"; then vm_stop "$n" & pids+=($!); fi
+  done
+  # only these: a bare 'wait' would also wait for the log writer of start_log
+  if [ ${#pids[@]} -gt 0 ]; then wait "${pids[@]}" || true; fi
+  if running hub; then vm_stop hub; fi
+  echo "shutdown done"
+}
+
+autostart_unit() {
+  cat <<UNIT
+[Unit]
+Description=vdc-cluster: lab VMs of $KIT
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$KIT/cluster.sh boot
+ExecStop=$KIT/cluster.sh shutdown
+TimeoutStartSec=30min
+TimeoutStopSec=10min
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+cmd_autostart() {
+  local n
+  case ${1:-status} in
+    on)
+      if ! command -v systemctl >/dev/null || [ ! -d /run/systemd/system ]; then
+        echo "this PC does not run systemd. Call these from its own start and stop scripts instead:"
+        echo "  at power on:   $KIT/cluster.sh boot       (e.g. root's crontab: @reboot $KIT/cluster.sh boot)"
+        echo "  at power off:  $KIT/cluster.sh shutdown"
+        return 1
+      fi
+      if [ -f "$AUTOSTART_UNIT" ] && ! grep -qx "ExecStart=$KIT/cluster.sh boot" "$AUTOSTART_UNIT"; then
+        die "$AUTOSTART_UNIT starts another copy of the kit ($(sed -n 's/^ExecStart=//p' "$AUTOSTART_UNIT")): autostart off there first"
+      fi
+      step "systemd unit: boot at power on, shutdown at power off"
+      autostart_unit >"$AUTOSTART_UNIT"
+      systemctl daemon-reload
+      systemctl enable vdc-cluster.service >/dev/null 2>&1
+      # active from now on, so this power off already runs 'shutdown' (boot only starts what is not running)
+      if ! systemctl is-active --quiet vdc-cluster.service; then
+        echo "starting the unit now (it runs ./cluster.sh boot: what already runs is left alone) ..."
+        systemctl start --no-block vdc-cluster.service
+      fi
+      echo "autostart on: $AUTOSTART_UNIT (log: logs/cluster.log, journalctl -u vdc-cluster)" ;;
+    off)
+      if [ -f "$AUTOSTART_UNIT" ]; then
+        systemctl disable vdc-cluster.service >/dev/null 2>&1 || true
+        rm -f "$AUTOSTART_UNIT"
+        systemctl daemon-reload 2>/dev/null || true
+      fi
+      echo "autostart off: nothing starts at the next boot (the lab keeps running now; ./cluster.sh boot starts it by hand)" ;;
+    status)
+      if [ -f "$AUTOSTART_UNIT" ] && systemctl is-enabled --quiet vdc-cluster.service 2>/dev/null; then
+        echo "autostart  on ($AUTOSTART_UNIT, $(systemctl is-active vdc-cluster.service 2>/dev/null))"
+      else echo "autostart  off (./cluster.sh autostart on)"; fi
+      echo "at boot this PC starts:"
+      echo "  underlay   $UNDERLAY_BR, uplink $(uplink_text)"
+      for n in $( (vm_names | grep -x hub; vm_names | grep -vx hub) || true); do
+        printf '  %-10s %s\n' "$n" "$(vm_wanted "$n" && echo start || echo 'stays off (stopped on purpose)')"
+      done
+      if [ "$HOST_ROLE" = main ]; then
+        printf '  %-10s %s\n' edge "$( [ "${EDGE:-yes}" = yes ] && [ "$(want_get edge)" != down ] && echo up || echo off)"
+        if [ -x "$CVENV/bin/uvicorn" ]; then
+          case $CLOUD_AUTOSTART in
+            yes) n=start ;;
+            no) n="stays off (CLOUD_AUTOSTART=no)" ;;
+            *) if [ "$(want_get cloud)" = up ]; then n="start (it was running)"; else n="stays off (it was stopped)"; fi ;;
+          esac
+          printf '  %-10s %s\n' "cloud API" "$n"
+        fi
+      fi ;;
+    *) die "usage: $0 autostart on|off|status" ;;
+  esac
 }
 
 # ---------------------------------------------------------------- cloud API (cloud/)
@@ -1157,13 +1631,15 @@ cmd_cloud() {
         sleep 1
       done
       [ "$i" -lt 20 ] || die "the API does not answer on port $CLOUD_PORT: tail logs/cloud/api.log"
+      want_set cloud up
       echo "cloud API up: http://$LABPC_IP:$CLOUD_PORT/docs   (provider: $CLOUD_ADMIN_USER / $(cat "$CST/admin-password"))" ;;
     stop)
       tunnels_stop
       for p in $(echo "$CLOUD_PROCS" | tr ' ' '\n' | tac); do    # Redis last
         if pid=$(cloud_pid "$p"); then kill "$pid" 2>/dev/null || true; echo "  $p  stopped"; fi
         rm -f "$CST/$p.pid"
-      done ;;
+      done
+      want_set cloud down ;;
     restart) cmd_cloud stop; cmd_cloud start ;;
     status)
       [ -x "$CVENV/bin/python" ] || { echo "cloud API: not installed (./cluster.sh cloud install)"; return 0; }
@@ -1191,14 +1667,16 @@ cmd_cloud() {
       for p in $CLOUD_PROCS; do cloud_unit "$p" >"/etc/systemd/system/vdc-cloud-$p.service"; done
       systemctl daemon-reload
       for p in $CLOUD_PROCS; do systemctl enable --now "vdc-cloud-$p" >/dev/null 2>&1; done
+      want_set cloud up
       echo "systemd: $(for p in $CLOUD_PROCS; do printf 'vdc-cloud-%s ' "$p"; done)enabled and started"
-      echo "  note: the hub VM is not started at boot; after a reboot run ./cluster.sh up" ;;
+      echo "  note: these start the API at every boot; ./cluster.sh autostart on brings back the VMs too" ;;
     disable)
       for p in $CLOUD_PROCS; do
         systemctl disable --now "vdc-cloud-$p" 2>/dev/null || true
         rm -f "/etc/systemd/system/vdc-cloud-$p.service"
       done
       systemctl daemon-reload 2>/dev/null || true
+      want_set cloud down
       echo "systemd units removed (start by hand: ./cluster.sh cloud start)" ;;
     test)
       [ -x "$CVENV/bin/python" ] || die "not installed: ./cluster.sh cloud install --dev"
@@ -1226,13 +1704,20 @@ case ${1:-help} in
   edge) shift; cmd_edge "$@" ;;
   update) shift; cmd_update "$@" ;;
   up) cmd_up ;;
+  boot) cmd_boot ;;
+  sched) shift; cmd_sched "$@" ;;
+  shutdown) cmd_shutdown ;;
+  autostart) shift; cmd_autostart "$@" ;;
   spoke) [ "${2:-}" = add ] || die "usage: $0 spoke add [COUNT]"; cmd_spoke_add "${3:-1}" ;;
   start) [ -n "${2:-}" ] || die "usage: $0 start NAME|all"; cmd_start "$2" ;;
   stop)
     [ -n "${2:-}" ] || die "usage: $0 stop NAME|all"
     if [ "$2" = all ]; then   # spokes first, hub last
-      for n in $(vm_names | grep -vx hub || true) $(vm_names | grep -x hub || true); do vm_stop "$n"; done
-    else vm_stop "$2"; fi ;;
+      for n in $(vm_names | grep -vx hub || true) $(vm_names | grep -x hub || true); do vm_want "$n" down; vm_stop "$n"; done
+    else
+      [ -f "$VMS/$2.env" ] || die "no VM $2"
+      vm_want "$2" down; vm_stop "$2"
+    fi ;;
   rm) [ -n "${2:-}" ] || die "usage: $0 rm NAME"; cmd_rm "$2" ;;
   list|ls) cmd_list ;;
   logs) shift; cmd_logs "$@" ;;

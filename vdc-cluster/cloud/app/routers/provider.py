@@ -14,6 +14,8 @@ from ..schemas import (Accepted, FlavorModel, ImageIn, ImageOut, JobOut, NodeOut
                        SpokeAdd, TenantIn, TenantOut, TenantUpdate, UsageReport, UserOut, VmOut)
 from ..services import (power_job, audit, enqueue, hub_call, job_view, network_counts, pick_network, vm_views)
 from ..schemas import ExtraIpOut, FloatingIpOut, PortOut
+from ..schemas import CandidatesIn, PlacementOut, SchedulerOut, TenantPolicyIn
+from ..infra import placement as hub_placement
 from .. import network as netsvc
 from .tenant import tenant_out
 from .. import access
@@ -446,3 +448,44 @@ def power_any_vm(name: str, action: Literal["start", "stop", "reboot"], c: Calle
         raise HTTPException(404, f"no VM {name}")
     t = s.get(Tenant, v.tenant_id)
     return power_job(s, c, v, action, "/provider/jobs", tenant_name=t.name if t else "")
+
+
+# ---------------------------------------------------------------- placement (the hub's scheduler)
+@router.get("/placement", response_model=SchedulerOut, tags=[PROV],
+            summary="Placement: mode (off | shadow | active), default policy, plug-ins, tenant policies")
+def placement_status():
+    return hub_call(hub_placement.status)
+
+
+@router.post("/placement/candidates", response_model=PlacementOut, tags=[PROV],
+             summary="Where a VM would go now, with the policy's ranking and reasons (books nothing)")
+def placement_candidates(body: CandidatesIn):
+    return hub_call(hub_placement.candidates, mem=body.mem_mb, cpus=body.vcpus,
+                    disk=f"{body.disk_gb}G" if body.disk_gb else None, tenant=body.tenant, image=body.image,
+                    policy=body.policy, group=body.placement.group, hints=body.placement.hints)
+
+
+@router.get("/placement/log", tags=[PROV], summary="The last placement decisions, newest last")
+def placement_log(n: int = 50):
+    return hub_call(hub_placement.log, max(1, min(n, 500)))
+
+
+@router.put("/tenants/{name}/placement", tags=[PROV],
+            summary="Placement policy for a tenant's VMs (a plug-in, 'builtin', or 'default')")
+def set_tenant_placement(name: str, body: TenantPolicyIn, c: Caller = Depends(provider),
+                         s: Session = Depends(get_session)):
+    t = tenant_or_404(s, name)
+    msg = hub_call(hub_placement.set_tenant_policy, t.name, body.policy)
+    audit(s, c, "tenant.placement", t.name, detail=f"policy {body.policy}", tenant=t.name)
+    return dict(tenant=t.name, policy=body.policy, message=msg)
+
+
+@router.get("/vms/{name}/placement", response_model=PlacementOut, tags=[PROV],
+            summary="How a VM's node was chosen: policy, ranking, reasons")
+def vm_placement(name: str, s: Session = Depends(get_session)):
+    if s.get(Vm, name) is None:
+        raise HTTPException(404, f"no VM {name}")
+    p = hub_call(hub_placement.of_vm, name)
+    if p is None:
+        raise HTTPException(404, f"{name} has no placement record (placed before the hub kept them)")
+    return p

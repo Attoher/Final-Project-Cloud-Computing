@@ -1,0 +1,8 @@
+# vdc-sched 1
+# Nearly full. hv101 fails the kit's own check (booked RAM). hv102 passes it on paper,
+# but measured free RAM is too low. hv103 has no working KVM. Expected answer: NONE
+# for most policies (or hv103 for one that accepts slow software emulation).
+REQUEST name=db1 tenant=tenant-a mem=1536 vcpus=2 disk=10240 image=ubuntu
+NODE name=hv101 host=1 link=local safe=0 why=booked_ram_961<1536 age=3 cpus=2 mem_total=1977 reserve=512 booked_mem=504 booked_vcpus=3 guests=3 running=3 tenant_guests=2 host_tenant_guests=3 mem_avail=700 cpu_busy=60 steal=4 load1=1.4 psi_cpu=3.0 psi_mem=1.0 psi_io=0.4 disk_free=6000 kvm=yes
+NODE name=hv102 host=1 link=local safe=1 why=- age=3 cpus=2 mem_total=3945 reserve=512 booked_mem=1536 booked_vcpus=2 guests=2 running=2 tenant_guests=1 host_tenant_guests=3 mem_avail=1400 cpu_busy=40 steal=3 load1=0.9 psi_cpu=1.0 psi_mem=6.0 psi_io=0.3 disk_free=20000 kvm=yes
+NODE name=hv103 host=1 link=local safe=1 why=- age=2 cpus=2 mem_total=3945 reserve=512 booked_mem=0 booked_vcpus=0 guests=0 running=0 tenant_guests=0 host_tenant_guests=3 mem_avail=3600 cpu_busy=2 steal=1 load1=0.0 psi_cpu=0.0 psi_mem=0.0 psi_io=0.0 disk_free=20000 kvm=no

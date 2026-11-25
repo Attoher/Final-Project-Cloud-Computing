@@ -68,6 +68,9 @@ _RULES = {
     "url":    r"^https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$",
     "type":   r"^(cloud-init|cirros|none)$",
     "login":  r"^[a-z_][a-z0-9_-]{0,31}$",
+    "policy": r"^[a-z][a-z0-9_-]{0,23}$",           # placement plug-in (hubctl --policy)
+    "group":  r"^[a-z0-9][a-z0-9-]{0,31}$",         # placement group (hubctl --group)
+    "hint":   r"^[a-z][a-z0-9_]{0,19}=[A-Za-z0-9._:-]{1,40}$",
 }
 
 
