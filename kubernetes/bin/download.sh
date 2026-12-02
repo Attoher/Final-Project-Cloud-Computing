@@ -22,6 +22,9 @@ chmod +x ./linkerd
 curl -Lo ./k0s https://github.com/k0sproject/k0s/releases/download/v1.36.4%2Bk0s.1/k0s-v1.36.4+k0s.1-amd64
 chmod +x ./k0s
 
+curl -Lo ./k3s https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s
+chmod +x ./k3s
+
 export PATH=$PATH:$(pwd)
 
 
