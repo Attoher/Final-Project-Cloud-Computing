@@ -52,11 +52,11 @@ sudo tmux -S ./tmux-server new-session -d "sudo env 'PATH=$PATH' k3s server --da
 echo "Started K3s in tmux session 'k3s-session'. View logs: tmux -S ./tmux-server at -t0"
 
 echo -n "Waiting for K3s API to become Ready"
-until KUBECONFIG="$DIR/kubeconfig.yaml" kubectl get nodes 2>/dev/null | grep -q " Ready "; do
+until KUBECONFIG="$(pwd)/kubeconfig.yaml" kubectl get nodes 2>/dev/null | grep -q " Ready "; do
   echo -n "."
   sleep 2
 done
-export KUBECONFIG=$DIR/kubeconfig.yaml
+export KUBECONFIG=$(pwd)/kubeconfig.yaml
 kubectl get nodes
 
 EOF
