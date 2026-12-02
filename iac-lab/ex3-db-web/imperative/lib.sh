@@ -2,6 +2,8 @@
 # shellcheck shell=bash disable=SC2034   # the settings are used by the scripts that source this file
 # Needs bash, curl, jq, ssh. Settings come from the environment, as for vdc.py:
 #   VDC_API  VDC_USER  VDC_PASS   (and VDC_SSH_HOST if the lab PC's address differs from the API's view)
+#   VDC_PREFIX       put before the VM names (stg- -> stg-db1, stg-www1); empty by default
+#   VDC_SECRETS_DIR  where the passwords are kept; default ex3-db-web/.secrets
 
 set -euo pipefail
 
@@ -10,8 +12,8 @@ EX3=$(dirname "$HERE")                 # ex3-db-web/
 FILES=$EX3/files
 
 # ---- what to build (the declarative way keeps the same values in declarative/vars.yml)
-DB_VM=db1
-WEB_VM=www1
+DB_VM=${VDC_PREFIX:-}db1
+WEB_VM=${VDC_PREFIX:-}www1
 FLAVOR=small
 IMAGE=alpine
 DB_NAME=demo
@@ -24,10 +26,11 @@ SSH_PUBKEY=${SSH_PUBKEY:-$HOME/.ssh/id_ed25519.pub}
 VDC_API=${VDC_API%/}
 
 # ---- passwords: made once, kept in ex3-db-web/.secrets/ (not in Git), shared with Ansible
+SECRETS=${VDC_SECRETS_DIR:-$EX3/.secrets}
 secret() {                             # secret NAME LENGTH
-    local f=$EX3/.secrets/$1
+    local f=$SECRETS/$1
     if [ ! -s "$f" ]; then
-        mkdir -p "$EX3/.secrets" && chmod 700 "$EX3/.secrets"
+        mkdir -p "$SECRETS" && chmod 700 "$SECRETS"
         (umask 077; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$2" >"$f")
     fi
     cat "$f"

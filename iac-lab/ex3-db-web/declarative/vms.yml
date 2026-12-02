@@ -97,6 +97,24 @@
       check_mode: false
       register: have_ports
 
+    # under --check the API calls above are skipped; this task says what a real run would change
+    - name: What a real run would change (only under --check)
+      ansible.builtin.debug:
+        msg:
+          add_key: "{{ key_missing }}"
+          create: "{{ to_create }}"
+          start: "{{ to_start }}"
+          open_ports: "{{ to_open }}"
+      vars:
+        key_missing: "{{ my_key.stdout.split()[1] not in (have_keys.json | map(attribute='fingerprint')) }}"
+        to_create: "{{ vms | map(attribute='name') | reject('in', have_vms.json | map(attribute='name')) }}"
+        to_start: "{{ have_vms.json | selectattr('name', 'in', vms | map(attribute='name'))
+                      | rejectattr('state', 'equalto', 'running') | map(attribute='name') }}"
+        to_open: "{{ campus_ports | map(attribute='target') | zip(campus_ports | map(attribute='port')) | map('join', ':')
+                     | reject('in', have_ports.json | map(attribute='target') | zip(have_ports.json | map(attribute='port')) | map('join', ':')) }}"
+      changed_when: key_missing or (to_create + to_start + to_open) | length > 0
+      when: ansible_check_mode
+
     - name: The campus ports are open
       ansible.builtin.uri:
         url: "{{ vdc_api }}/tenant/ports"
@@ -116,12 +134,14 @@
       check_mode: false
       register: access
 
+    # VDC_SSH_DIRECT=1: Ansible runs on a VM of this tenant and reaches the others on their own
+    # address, port 22 (the campus SSH ports are not reachable from inside the cluster)
     - name: The VMs join the inventory, in their group
       ansible.builtin.add_host:
         name: "{{ g.name }}"
         groups: "{{ item.group }}"
-        ansible_host: "{{ lookup('env', 'VDC_SSH_HOST') or access.json.jump_host }}"
-        ansible_port: "{{ g.ssh_port }}"
+        ansible_host: "{{ g.ip if direct else (lookup('env', 'VDC_SSH_HOST') or access.json.jump_host) }}"
+        ansible_port: "{{ 22 if direct else g.ssh_port }}"
         ansible_user: "{{ g.user }}"
         private_ip: "{{ g.ip }}"
         # the tenant subnet as a MySQL host pattern: 10.<vni>.20.0/24 -> 10.<vni>.20.%
@@ -130,10 +150,11 @@
         ansible_python_interpreter: /usr/bin/python3
         ansible_ssh_common_args: >-
           -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={{ playbook_dir }}/../.vdc_known_hosts
-      loop: "{{ vms }}"
+      loop: "{{ vms | selectattr('name', 'in', access.json.guests | map(attribute='name')) }}"   # under --check, missing VMs are left out
       loop_control: {label: "{{ item.name }}"}
       vars:
         g: "{{ access.json.guests | selectattr('name', 'equalto', item.name) | first }}"
+        direct: "{{ lookup('env', 'VDC_SSH_DIRECT') in ['1', 'yes', 'true'] }}"
       changed_when: false
 
     - name: Campus ports now

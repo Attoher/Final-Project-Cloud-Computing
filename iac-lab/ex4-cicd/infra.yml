@@ -1,0 +1,119 @@
+# infra.yml - example 4: CI/CD for example 3 (Ansible), on a self-hosted GitHub runner.
+# new-repo.sh puts it in .github/workflows/ of a new repository.
+#
+#   pull request   -> check, plan      what a merge would change (job summary)
+#   push to main   -> check, apply, smoke test
+#   every night    -> drift            fails if the tenant no longer matches the repository
+#   by hand        -> apply, drift or destroy (Actions > infra > Run workflow)
+#
+# Repository settings > Secrets and variables > Actions:
+#   secrets    VDC_USER, VDC_PASS          the tenant user
+#   variables  VDC_API                     http://<lab-pc>:36100
+#              VDC_PREFIX                  optional, before the VM names (stg- -> stg-db1)
+#              VDC_SSH_HOST                optional, as for running it by hand
+#              VDC_SSH_DIRECT              1 when the runner is a VM of the same tenant
+
+name: infra
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 18 * * *"                 # 01:00 in Surabaya (UTC+7)
+  workflow_dispatch:
+    inputs:
+      action:
+        description: what to do
+        type: choice
+        options: [apply, drift, destroy]
+        default: apply
+
+permissions:
+  contents: read
+
+concurrency:                             # one run at a time per tenant: no two applies on the same VMs
+  group: vdc-${{ vars.VDC_PREFIX }}
+  cancel-in-progress: false
+
+env:
+  VDC_API: ${{ vars.VDC_API }}
+  VDC_USER: ${{ secrets.VDC_USER }}
+  VDC_PASS: ${{ secrets.VDC_PASS }}
+  VDC_PREFIX: ${{ vars.VDC_PREFIX }}
+  VDC_SSH_HOST: ${{ vars.VDC_SSH_HOST }}
+  VDC_SSH_DIRECT: ${{ vars.VDC_SSH_DIRECT }}
+  ANSIBLE_FORCE_COLOR: "1"
+
+defaults:
+  run:
+    working-directory: declarative
+
+jobs:
+  check:
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ../ci/setup-env.sh
+      - name: Syntax of every playbook
+        run: ansible-playbook --syntax-check site.yml smoke.yml destroy.yml
+
+  plan:
+    # only branches of this repository: a pull request from a fork would run its code on the runner
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: check
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ../ci/setup-env.sh
+      - name: What a merge would change (nothing is touched)
+        run: ansible-playbook site.yml --check --diff | tee "$RUNNER_TEMP/plan.txt"
+      - name: Plan in the job summary
+        if: always()
+        env:
+          BRANCH: ${{ github.head_ref }}     # through env, not pasted into the script: branch names are untrusted
+        run: ../ci/summary.sh "Plan for $BRANCH" "$RUNNER_TEMP/plan.txt"
+
+  apply:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
+    needs: check
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ../ci/setup-env.sh
+      - name: Apply
+        run: ansible-playbook site.yml | tee "$RUNNER_TEMP/apply.txt"
+      - name: Smoke test
+        run: ansible-playbook vms.yml smoke.yml
+      - name: Result in the job summary
+        if: always()
+        run: ../ci/summary.sh "Apply of ${{ github.sha }}" "$RUNNER_TEMP/apply.txt"
+
+  drift:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.action == 'drift')
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ../ci/setup-env.sh
+      - name: Does the tenant still match main?
+        run: ansible-playbook site.yml --check --diff | tee "$RUNNER_TEMP/drift.txt"
+      - name: Fail on drift
+        run: |
+          if grep -Eq 'changed=[1-9]' "$RUNNER_TEMP/drift.txt"; then
+            echo "::error::drift: the tenant differs from main; the next apply puts it back"
+            exit 1
+          fi
+      - name: Drift report in the job summary
+        if: always()
+        run: ../ci/summary.sh "Nightly drift check" "$RUNNER_TEMP/drift.txt"
+
+  destroy:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ../ci/setup-env.sh
+      - name: Destroy the VMs
+        run: ansible-playbook destroy.yml

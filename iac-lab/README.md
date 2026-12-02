@@ -1,6 +1,6 @@
 # iac-lab: infrastructure as code on vdc-cluster
 
-Three examples, all through the cluster's cloud API as a normal tenant:
+Four examples, all through the cluster's cloud API as a normal tenant:
 
 1. **Imperative vs declarative:** three VMs (two Alpine, one CirrOS), built once with a list of
    commands and once from a file that says what should exist.
@@ -8,11 +8,16 @@ Three examples, all through the cluster's cloud API as a normal tenant:
    with Ansible.
 3. **A database and a website:** two Alpine VMs, MySQL on one, phpMyAdmin and a website on the
    other; built once with bash scripts (imperative) and once with Ansible only (declarative).
+4. **CI/CD:** example 3 in a GitHub repository; a pipeline shows the plan on every pull
+   request, applies on every merge, tests the website and reports drift every night.
 
 ## Before you start
 
 You need a tenant user in the cloud API (user, password and address come from the lab staff),
 an SSH key pair (`ssh-keygen -t ed25519` if you have none) and Python 3.10 or newer.
+The examples use the `alpine` image with the `small` machine type (512 MB); if the API answers
+`image alpine needs 1024 MB, flavor small has 512`, ask the staff to add the image with
+`--mem 512`.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -171,8 +176,8 @@ Their passwords are made on the first run and kept in `ex3-db-web/.secrets/`; bo
 same files.
 
 Both ways need `VDC_API`, `VDC_USER`, `VDC_PASS` as above and the key `~/.ssh/id_ed25519.pub`.
-Rename `db1`/`www1` with your group when several groups share the cluster: at the top of
-`imperative/lib.sh` and in `declarative/vars.yml`.
+VM names are unique in the whole cluster. When several groups share it, give yours a prefix:
+`export VDC_PREFIX=g3-` makes `g3-db1` and `g3-www1`, in both ways.
 
 ### The imperative way: bash
 
@@ -213,6 +218,7 @@ VMs to the groups `db` and `web`.
 | `phpmyadmin.yml` | `www1` runs nginx, php-fpm and phpMyAdmin pointed at `db1` |
 | `website.yml` | `www1` has the website and its database settings |
 | `site.yml` | all four in order |
+| `smoke.yml` | checks only: the website answers with messages from the database, phpMyAdmin answers |
 | `destroy.yml` | the VMs of `vars.yml` are gone |
 
 ```bash
@@ -220,7 +226,8 @@ cd ex3-db-web/declarative
 ansible-galaxy collection install -r requirements.yml   # community.general, community.mysql; once
 ansible-playbook site.yml          # creates and configures everything
 ansible-playbook site.yml          # changed=0: nothing to do
-ansible-playbook site.yml --check --diff   # what would change, nothing is touched
+ansible-playbook site.yml --check --diff   # what would change (VMs to create or start too), nothing is touched
+ansible-playbook vms.yml smoke.yml # does it work?
 ansible-playbook destroy.yml       # run it twice: the second run has nothing to delete
 ```
 
@@ -269,6 +276,103 @@ Without a campus port: `ssh -p 460xx -L 8080:localhost:80 alpine@<lab-pc>`, then
 - Both ways keep the database inside `db1`. What happens to the messages when `db1` is
   recreated? How would a real cloud keep them (volumes, backups, a managed database)?
 
+## Example 4: CI/CD for example 3
+
+Example 3's Ansible way, in a GitHub repository with a pipeline. Nobody runs `ansible-playbook`
+by hand any more: the repository is the desired state, and the pipeline keeps the tenant equal
+to it.
+
+| When | Jobs | What you see |
+|---|---|---|
+| a pull request | check, plan | `site.yml --check --diff`: what a merge would change, in the job summary |
+| a push to `main` (a merge) | check, apply | `site.yml`, then `smoke.yml`; the changed tasks in the job summary |
+| every night, 01:00 | drift | `site.yml --check`; the job fails if the tenant differs from `main` |
+| Actions > infra > Run workflow | apply, drift or destroy | by hand |
+
+Two runs never overlap on the same tenant (`concurrency`), so two merges can't apply at once.
+
+### Where the pipeline runs
+
+GitHub's own machines can't reach the cluster, so the jobs run on a *self-hosted runner*: a
+machine of yours that fetches its jobs from GitHub. It only connects out (HTTPS to github.com);
+nothing on campus is opened. It must reach the cloud API and the VMs' SSH, so it runs on one of:
+
+| Runner on | Repository variable | |
+|---|---|---|
+| a Linux PC on campus (Ubuntu or Debian) | | reaches `<lab-pc>:36100` and the SSH ports like your laptop; not the lab PC itself, which doesn't reach the SSH ports |
+| an Ubuntu VM in the same tenant | `VDC_SSH_DIRECT=1` | Ansible reaches the VMs on their own address, port 22; the VM needs `medium` (Ubuntu wants 1 GB), and it counts against the quota |
+
+The GitHub runner doesn't run on Alpine, and a VM of another tenant can't reach your VMs.
+
+### Setting it up
+
+```bash
+# 1. a new repository with example 3 and the workflow
+bash ex4-cicd/new-repo.sh ~/vdc-demo
+#    create an empty, private repository on GitHub, then
+cd ~/vdc-demo && git remote add origin git@github.com:<you>/vdc-demo.git && git push -u origin main
+#    (this first push starts a run that stops at "set the repository variable": that's expected)
+```
+
+2. On GitHub, Settings > Secrets and variables > Actions:
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | secret | `VDC_USER`, `VDC_PASS` | your tenant user |
+   | variable | `VDC_API` | `http://<lab-pc>:36100` |
+   | variable | `VDC_PREFIX` | optional, e.g. `g3-` |
+   | variable | `VDC_SSH_DIRECT` | `1` only for a runner VM in the tenant |
+
+3. Settings > Actions > Runners > New self-hosted runner: copy the token (valid for an hour), then
+   on the runner machine:
+
+   ```bash
+   bash setup-runner.sh https://github.com/<you>/vdc-demo <TOKEN>
+   ```
+
+   It installs Ansible in `~/vdc-ci`, makes an SSH key for the runner (the pipeline adds it to
+   the tenant), and installs the runner as a service with the label `vdc`.
+
+4. Actions > infra > Run workflow > `apply`. The first run takes a few minutes: it creates the
+   VMs and sets them up. The passwords stay on the runner, in `~/.vdc-secrets/`.
+
+Keep the repository private, or set Settings > Actions > "Require approval for all external
+contributors": a self-hosted runner runs whatever code a job brings. The plan job skips pull
+requests from forks.
+
+### The daily work
+
+```bash
+git switch -c bigger-title
+sed -i 's|<h1>Messages</h1>|<h1>Messages from vdc-cluster</h1>|' files/index.php
+git commit -am "bigger title" && git push -u origin bigger-title
+```
+
+Open a pull request: the plan shows one changed task, "The page is in place" on `www1`. Merge it:
+the apply copies that one file and the smoke test checks the page. No VM is touched.
+
+### Try this
+
+1. **Scale.** Add `www2` to `vars.yml` (group `web`) in a pull request. What does the plan show?
+   After the merge, what did the apply do, and what didn't it touch?
+2. **Drift.** Stop `db1` in the web console, or change `index.php` on `www1` by hand. Then
+   Run workflow > `drift` (it also runs every night). What does it report? What puts it back?
+3. **Break it.** Push a typo in `vars.yml`. Which job stops it, and before what?
+4. **Bash in CI.** Add a job that runs example 3's `imperative/all.sh`. What happens on the second
+   push? Why does CI need idempotent tools?
+5. **Two environments.** A second tenant for `staging`: a second set of secrets, `VDC_PREFIX=stg-`,
+   and an apply that runs on every merge to `staging`, while `main` needs an approval
+   (Settings > Environments > required reviewers). What else has to differ between the two?
+6. **A test copy per pull request** (needs a tenant with room for it). With `VDC_PREFIX=pr<N>-`
+   a pull request could build its own copy, run the smoke test and destroy it. Write the job.
+
+### Questions
+
+- The pipeline holds a tenant password and runs with it. What could a bad pull request do, and
+  which settings above stop it?
+- The drift check runs `--check`. Why not just apply every night?
+- The passwords live on the runner. What happens if the runner machine is replaced?
+
 ## Files
 
 | File | |
@@ -283,3 +387,8 @@ Without a campus port: `ssh -p 460xx -L 8080:localhost:80 alpine@<lab-pc>`, then
 | `ex3-db-web/imperative/` | example 3 in bash: `lib.sh`, `1-vms.sh` ... `4-website.sh`, `all.sh`, `destroy.sh` |
 | `ex3-db-web/declarative/` | example 3 in Ansible: `vars.yml`, `vms.yml`, `mysql.yml`, `phpmyadmin.yml`, `website.yml`, `site.yml`, `destroy.yml` |
 | `ex3-db-web/files/` | used by both: the table (`demo.sql`), the page (`index.php`), the nginx site |
+| `ex3-db-web/declarative/smoke.yml` | example 3: does the website answer (used by example 4) |
+| `ex4-cicd/infra.yml` | example 4: the workflow (check, plan, apply + smoke test, drift, destroy) |
+| `ex4-cicd/new-repo.sh` | example 4: a new repository with example 3 and the workflow |
+| `ex4-cicd/setup-env.sh`, `summary.sh` | example 4: first step of every job; the job summary |
+| `ex4-cicd/runner/setup-runner.sh` | example 4: a self-hosted runner with Ansible, as a service |

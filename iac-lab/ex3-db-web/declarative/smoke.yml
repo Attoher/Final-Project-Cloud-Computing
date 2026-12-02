@@ -1,0 +1,26 @@
+# smoke.yml - does it work? Checks on the web VM itself, so it needs no campus port:
+# the website answers and reads the database, phpMyAdmin answers. Changes nothing.
+#   ansible-playbook vms.yml smoke.yml        (vms.yml first: it builds the inventory)
+
+- name: Smoke test on the web VMs
+  hosts: web
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: The website answers with its form and no database error
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        return_content: true
+      register: page
+      failed_when: >-
+        page.status != 200 or 'name="text"' not in page.content
+        or 'Database error' in page.content
+      check_mode: false
+
+    - name: phpMyAdmin answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1/phpmyadmin/
+        return_content: true
+      register: pma
+      failed_when: pma.status != 200 or 'phpMyAdmin' not in pma.content
+      check_mode: false
