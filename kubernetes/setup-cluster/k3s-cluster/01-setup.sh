@@ -59,6 +59,19 @@ done
 export KUBECONFIG=$(pwd)/kubeconfig.yaml
 kubectl get nodes
 
+
+helm repo add nvidia https://nvidia.com && helm repo update
+
+helm install gpu-operator nvidia/gpu-operator \
+  --namespace gpu-operator --create-namespace \
+  --set driver.enabled=false \
+  --set toolkit.enabled=false \
+  --set operator.defaultRuntime=containerd \
+  --set-string "daemonsets.annotations.containerd\.io/config\.path=$DIR/data/agent/etc/containerd/config.toml"
+
+
+kubectl get ns
+
 EOF
 
 cat <<'EOF' > stop.sh
