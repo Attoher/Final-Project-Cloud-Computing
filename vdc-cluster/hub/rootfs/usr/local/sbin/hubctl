@@ -998,7 +998,9 @@ cmd_image_add() {   # NAME URL|--file PATH [--type T] [--mem MB] [--disk SIZE] [
   [ -n "$src$file" ] || die "image add: give a URL or --file PATH"
   if [ -z "$type" ]; then case $name in cirros*) type=cirros ;; *) type=cloud-init ;; esac; fi
   case $type in cloud-init|cirros|none) ;; *) die "--type: cloud-init, cirros or none" ;; esac
-  if [ -z "$mem" ]; then if [ "$type" = cirros ]; then mem=192; else mem=1024; fi; fi
+  if [ -z "$mem" ]; then   # the least RAM the image needs; the cloud API refuses smaller machine types
+    case $type:$name in cirros:*) mem=192 ;; *:alpine*) mem=512 ;; *) mem=1024 ;; esac
+  fi
   if [ -z "$disk" ]; then if [ "$type" = cirros ]; then disk=1G; else disk=10G; fi; fi
   if [ -z "$user" ]; then case $type in cirros) user=cirros ;; *) user=ubuntu ;; esac; fi
   is_num "$mem" || die "--mem: MB"
@@ -1027,7 +1029,7 @@ cmd_image_add() {   # NAME URL|--file PATH [--type T] [--mem MB] [--disk SIZE] [
   register_image "$name" "$type" "$mem" "$disk" "$user" "$IMGDIR/$name.qcow2"
   logf "image add: $name $type"
   vs=$(qemu-img info "$IMGDIR/$name.qcow2" | sed -n 's/^virtual size: \([^ ]* [^ ]*\).*/\1/p')
-  echo "image $name: $type, $(field "$IMAGES" "$name" 7) MB file (virtual $vs), default ${mem} MB RAM, ${disk} disk, login $user"
+  echo "image $name: $type, $(field "$IMAGES" "$name" 7) MB file (virtual $vs), needs ${mem} MB RAM (smaller machine types are refused), ${disk} disk, login $user"
   echo "nodes fetch it from http://$HUB_IP:$API_PORT/images/$name.qcow2 on first use"
 }
 

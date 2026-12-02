@@ -108,7 +108,7 @@ CirrOS is built in. Any cloud image with cloud-init works too:
 ```bash
 sudo ./cluster.sh image add ubuntu ~/Downloads/noble-server-cloudimg-amd64.img
 sudo ./cluster.sh image add debian https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2 --user debian
-sudo ./cluster.sh image add alpine https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/cloud/alpine-3.22.8-x86_64-bios-cloudinit-r0.qcow2 --user alpine
+sudo ./cluster.sh image add alpine https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/cloud/alpine-3.22.8-x86_64-bios-cloudinit-r0.qcow2 --user alpine --mem 512
 sudo ./cluster.sh images
 sudo ./cluster.sh hubctl vm add tenant-a web1 --image ubuntu
 ```
@@ -119,6 +119,10 @@ from the hub's DHCP, which gives each guest the address reserved for it, with ga
 That works the same on Ubuntu, Debian and Alpine. `GUEST_NET=static` puts the address in the CD
 instead; that only works with images that use netplan (Ubuntu). For an image without
 cloud-init use `--type none`: the address is still reserved, but you set it inside the guest.
+
+`--mem` is the least RAM the image needs (default 1024 MB, 512 for `alpine*`, 192 for CirrOS).
+The cloud API refuses a machine type with less, so keep it at or below the `small` machine
+type for images students use there. Adding an image again under the same name replaces it.
 
 The login is the image's default user (`ubuntu`, `debian`, ...) with the password `vdclab`
 (`GUEST_PASSWORD` in `cluster.conf`). `hubctl vm info web1` shows it.
