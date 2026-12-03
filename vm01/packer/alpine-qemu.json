@@ -1,7 +1,7 @@
 {
   "variables": {
     "alpine_iso_url": "iso/alpine-standard-3.24.1-x86_64.iso",
-    "alpine_iso_checksum": "sha256:f4dd613206676c62949144c8ad75fc64582099f444dd1485bae104a60f51dd26",
+    "alpine_iso_checksum": "sha256:201e2ba601be5b861345a308591e3e547bf6d210945dfaab3e3251b8dea64b8b",
     "output_directory": "output-alpine",
     "vm_name": "alpine-base.qcow2",
     "disk_size": "4096M",
