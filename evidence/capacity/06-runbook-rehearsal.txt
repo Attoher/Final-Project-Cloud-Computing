@@ -1,0 +1,43 @@
+### 06:15:00 setup: container 'big' on a second host (spread puts it on hv101)
+  job ended: finished
+  error: None
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
+
+### 06:17:39 the laptop is pulled (hv101 off)
+  hv101  stopped
+
+### 06:17:46 step 1, notice: the hub marks the spoke NotReady; scale-down.sh shows the host LOST
+NotReady after 16 s
+/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 33: provider/capacity/scale-down.sh: Permission denied
+
+### 06:18:02 step 2, recover: delete what ran on the lost host, then the host (API, as the tenant)
+  job ended: finished
+  error: None
+  job ended: finished
+  error: None
+/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 38: provider/capacity/scale-down.sh: Permission denied
+capacity recovered after 40 s (the workload itself is recreated by its owner: PaaS / IaC)
+
+### 06:18:26 step 3, the laptop comes back: rejoin, then remove the orphan guests
+  hv101    hv101    ok       0:05
+  hv101  ctr-tenant-a-2  orphan (on the spoke, unknown to the hub)
+dry run: add --apply to remove them
+  hv101  ctr-tenant-a-2  removed
+
+### 06:18:37 step 4, check: the same host name can be used again on that spoke
+  job ended: finished
+  error: None
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
+/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 48: provider/capacity/scale-down.sh: Permission denied
+
+### 06:20:08 clean up: back to one host
+  job ended: finished
+  error: None
+/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 52: provider/capacity/scale-down.sh: Permission denied
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running

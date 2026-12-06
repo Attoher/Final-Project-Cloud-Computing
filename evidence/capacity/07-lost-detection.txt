@@ -1,0 +1,36 @@
+### 06:20:33 before: ctr-tenant-a-2 is empty on hv101
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
+empty, to delete: ctr-tenant-a-2
+dry run: add --apply to delete
+
+### 06:20:34 container 'big' goes onto the existing empty host (no new VM)
+  job ended: finished
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+nothing to delete (keep 0 empty per tenant)
+
+### 06:20:39 hv101 off
+  hv101  stopped
+### 06:21:09 scale-down.sh now
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     LOST      168/1024MB   big
+LOST, not answering (its laptop gone?): ctr-tenant-a-2  -> provider/runbook-capacity.md, recover after a laptop is lost
+nothing to delete (keep 0 empty per tenant)
+
+### 06:21:19 recover: delete 'big' and the lost host
+  job ended: finished
+  job ended: finished
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+nothing to delete (keep 0 empty per tenant)
+
+### 06:21:34 hv101 back, orphans removed
+  hv101    hv101    ok       0:08
+  hv101  ctr-tenant-a-2  removed
+no orphan guests on the Ready spokes
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running

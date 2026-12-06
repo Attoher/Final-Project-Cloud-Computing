@@ -1,0 +1,138 @@
+# Runbook: capacity and placement
+
+Owner: Role 5, Capacity and placement. The steps that join or rejoin a laptop (host bundle,
+`host init`, `net-up`, `spoke add`) belong to Role 1's part of the runbook; this part is what
+happens to capacity, placement and container hosts around them.
+
+Commands with `./cluster.sh` run in the kit folder on the hub host, as root. The scripts in
+`provider/capacity/` log in with a tenant account (`VDC_USER`, `VDC_PASS`) through the portal
+(`VDC_URL`, default `http://127.0.0.1:8080`), except `orphans.sh`, which runs on the hub host as
+root.
+
+| Script | What it does |
+|---|---|
+| `provider/capacity/scale-down.sh` | lists a tenant's container hosts; deletes the empty ones (`--apply`), keeps `--keep N` warm; flags hosts that don't answer as `LOST` |
+| `provider/capacity/orphans.sh` | finds guests a spoke still holds but the hub forgot, and removes them (`--apply`) |
+
+## Settings we chose
+
+| Setting | Value | Where | Why |
+|---|---|---|---|
+| placement policy | `spread` | `SCHED_DEFAULT` in `cluster.conf` | see `placement.md` |
+| placement mode | `active` | `SCHED_MODE` in `cluster.conf` | the policy places, not only logs |
+| container hosts per tenant | 2 | `--max-hosts` of vdc-containers (`VDC_MAX_HOSTS` in `vdc.sh`) | matches the default tenant quota (below) |
+| size of a container host | `medium`, 1024 MB, 2 vCPU | `--host-flavor` (default) | 768 MB for containers after the 256 MB the host keeps |
+
+Three limits stop a tenant from getting more container hosts, whichever comes first:
+
+1. `--max-hosts` (2): the add-on refuses with `no container host has N MB free, and the tenant has
+   the most hosts allowed (2)`.
+2. The tenant's quota. The default quota is 2048 MB and 4 vCPU, which is exactly two `medium`
+   hosts, so `--max-hosts 3` would only move the refusal to the cloud API (`quota exceeded`). The
+   PaaS tenant needs a bigger quota (`PUT /provider/tenants/{name}/quota`) before `--max-hosts`
+   goes up.
+3. Free RAM on the Ready spokes: a new host needs 1024 MB on one node. When none has it, the
+   policy answers `NONE` and the VM is not created (`hubctl place --mem 1024 --explain` shows it
+   beforehand).
+
+## Scale up: a new container host
+
+Nothing to do by hand. When a container fits on none of the tenant's hosts, the add-on creates a
+host (a `medium` VM of the tenant), the hub places it with `spread`, Docker is installed, and the
+container starts on it. Measured on the practice cluster: about 80 s from the request to the
+running container. A host can also be added ahead of time (Container hosts → Add a host, or
+`POST /addon/containers/hosts`), for example before the load test.
+
+Check where it went: `./cluster.sh hubctl vms`, and why: `./cluster.sh hubctl vm placement <host>`.
+
+## Scale down: removing empty container hosts
+
+1. Dry run, to see what would go:
+   `VDC_USER=<tenant user> VDC_PASS=... provider/capacity/scale-down.sh`
+2. Delete: the same with `--apply`. Each host is deleted through the add-on
+   (`DELETE /addon/containers/hosts/{name}`), which deletes its VM, so its VM-hours stop.
+3. To keep one warm host for the next scale-up (no 80 s wait): `--keep 1`.
+
+Safe by construction: a host is only deleted when it is `ready` and runs nothing, and the add-on
+itself refuses a host that still runs a container (`ctr-tenant-a-1 still runs web`, HTTP 409).
+The add-on places containers on the fullest host that still fits, so containers gather on few
+hosts and the others empty out.
+
+The PaaS scaling loop (Part 2) runs `scale-down.sh --apply --keep 1` after it removes replicas.
+
+## Add a laptop
+
+1. Role 1 joins it and adds its spokes; `./cluster.sh hubctl nodes` shows them `Ready`.
+2. `./cluster.sh hubctl place --mem 1024 --explain`: the new spokes should be ranked first, since
+   `spread` prefers the node with the most room. New container hosts and VMs go there from now on.
+3. Guests that already run are not moved: the kit has no migration. To spread an app onto the new
+   laptop, scale it up (new replicas land there) and then down, or recreate its hosts.
+4. Team log line.
+
+## Remove a laptop (planned)
+
+1. List what runs on its spokes: `./cluster.sh hubctl vms | awk '$3 ~ /^hv3/'` (host 3's spokes
+   are `hv3NN`).
+2. For each container host there: scale the apps up first, so replicas exist elsewhere, then
+   delete the containers on that host, then run `scale-down.sh --apply` to delete the empty host.
+   Other VMs: their tenant recreates them (the kit can't move a VM).
+3. On that laptop: `./cluster.sh rm hvNNN` for each spoke (it refuses while the spoke still has
+   guests), then the laptop can leave.
+4. Team log line.
+
+`spread` sends new guests to the node with the most room, and a laptop being emptied soon has the
+most room. Do steps 2 and 3 quickly, or stop its spokes first if what runs there may go down.
+
+## Recover after a laptop is lost (the laptop pull)
+
+Rehearsed on the practice cluster, by powering a spoke off while a container host ran on it
+(`evidence/capacity/04-lost-spoke.txt`, `06-runbook-rehearsal.txt`).
+
+1. **Notice.** 15 to 30 s after the laptop goes, `./cluster.sh hubctl nodes` shows its spokes
+   `NotReady`, and the policy skips them (`SKIP hv101 kit: not_ready_seen_...`). The add-on still
+   lists the host as `ready` and its containers as `running`; only the live state is `unknown`.
+   `scale-down.sh` shows such a host as `LOST`.
+2. **Recover capacity.** As the tenant, delete the containers that ran on the lost host
+   (`DELETE /addon/containers/{name}`: the add-on can't reach the host and says "the container
+   goes with the host"), then the host (`DELETE /addon/containers/hosts/{name}`). Both work while
+   the spoke is off; the hub forgets the VM and its address. The tenant is back under
+   `--max-hosts`, so the next container can make a new host on a Ready spoke.
+3. **Recreate the workload.** The PaaS or the IaC brings the replicas back (Part 2). Before that,
+   `./cluster.sh hubctl place --mem 1024 --explain` says whether a new host fits anywhere. If it
+   says `NONE`, the remaining laptops are full: free RAM (scale other apps down, `scale-down.sh
+   --apply`), or let the replicas share the hosts that are left.
+4. **When the laptop comes back.** Its spokes rejoin by themselves (or `./cluster.sh start
+   hvNNN`). They still hold the deleted guests as stopped domains, which the hub no longer knows
+   and does not start again. Remove them at once:
+   `provider/capacity/orphans.sh`, then `provider/capacity/orphans.sh --apply`.
+   Skipping this step breaks the next scale-up: the add-on reuses host names (`ctr-<tenant>-N`),
+   `spread` sends the new host to the returned laptop (it has the most room), and the spoke
+   refuses with `guest ctr-<tenant>-N already exists`.
+5. Team log line, with the times.
+
+Measured in the rehearsal: the spoke was `NotReady` 16 s after it went off, and steps 1 and 2 were
+done 40 s after it went off. Recreating the workload (step 3) is Part 2's, and takes about 80 s
+more when it needs a new container host.
+
+## Evidence
+
+| File | Shows |
+|---|---|
+| `evidence/capacity/01-scale-up-second-host.txt` | a container that fits no host makes a second one, placed by `spread` (`by=plugin`) |
+| `evidence/capacity/02-limit-max-hosts.txt` | the third host refused by `--max-hosts` |
+| `evidence/capacity/03-scale-down.txt` | `scale-down.sh`: dry run, `--keep 1`, the add-on refusing a busy host, `--apply` |
+| `evidence/capacity/04-lost-spoke.txt` | a spoke lost with a host on it: what the hub and the add-on show, recovery, and the orphan it leaves |
+| `evidence/capacity/05-orphans-after-return.txt` | `orphans.sh` finding and removing that orphan |
+| `evidence/capacity/06-runbook-rehearsal.txt` | the whole recovery end to end, and the host name reused on the returned spoke (`scale-down.sh` lines there failed on a lost execute bit; 07 repeats them) |
+| `evidence/capacity/07-lost-detection.txt` | `scale-down.sh` marking the lost host `LOST`, recovery, clean-up |
+
+Taken on the single-laptop practice cluster (WSL), where "a laptop" is one spoke VM powered off.
+To repeat on the team cluster with a real laptop pull.
+
+## Before a demo or load test
+
+- `./cluster.sh hubctl nodes`: every laptop's spokes `Ready`.
+- `./cluster.sh hubctl place --mem 1024 --tenant <paas tenant> --explain`: a new container host
+  fits, and on which laptop.
+- `provider/capacity/orphans.sh`: no orphans.
+- `scale-down.sh`: no `LOST` or `error` hosts.

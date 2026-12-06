@@ -1,0 +1,15 @@
+### hv101 after it came back: the guest list of the spoke itself
+ctr-tenant-a-2   tenant-a         shut off
+
+### orphans.sh (dry run)
+  hv101  ctr-tenant-a-2  orphan (on the spoke, unknown to the hub)
+dry run: add --apply to remove them
+
+### orphans.sh --apply
+  hv101  ctr-tenant-a-2  removed
+
+### after
+no orphan guests on the Ready spokes
+ Id   Name   State
+--------------------
+

@@ -1,0 +1,75 @@
+### 06:10:31 1. a container host on hv101 again (container 'big', 600 MB)
+  job ended: finished
+  error: None
+     2026-12-06T06:10:31Z waiting for job vm-create-b104b6d03a5c
+     2026-12-06T06:10:39Z ctr-tenant-a-2 (10.100.20.11): waiting for SSH as alpine
+     2026-12-06T06:11:20Z ctr-tenant-a-2: installing vdc-host and Docker (host-setup.sh)
+     2026-12-06T06:12:01Z ctr-tenant-a-2: installing docker and docker compose (apk)
+     2026-12-06T06:12:01Z ctr-tenant-a-2: ok docker 28.3.3
+     2026-12-06T06:12:01Z ctr-tenant-a-2$ doas -n /usr/local/bin/vdc-host run --name big --label vdc.managed=1 --label vdc.tenant=tenant-a --restart unless-stopped --cpus 0.5 --memory 600m nginx:alpine
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
+
+### 06:12:20 2. hv101 is lost (powered off, as if its laptop was pulled)
+  hv101  stopped
+06:12:50 hv101 is NotReady after about 25 s
+NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
+hub      10.20.0.2      52:54:00:20:00:02 Ready     1      441/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 NotReady  1      441/1977 MB
+hv102    10.20.1.102    52:54:00:21:01:02 NotReady  0      1465/1977 MB
+hv103    10.20.1.103    52:54:00:21:01:03 NotReady  0      1465/1977 MB
+
+### 06:12:51 3. what the tenant sees
+   big ctr-tenant-a-2 running unknown
+   web ctr-tenant-a-1 running running
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+nothing to delete (keep 0 empty per tenant)
+
+### 06:12:53 4. could a new container host still go somewhere? (1024 MB, tenant-a)
+POLICY spread
+MODE active
+BUILTIN -
+PLUGIN /etc/lab/scheduler.d/spread.sh
+NONE no node fits - (1024 MB, 1 vCPU)
+SKIP hub kit: booked_ram_441<1024
+SKIP hv101 kit: not_ready_seen_36s_ago
+SKIP hv102 kit: not_ready_seen_2772119s_ago
+SKIP hv103 kit: not_ready_seen_2772119s_ago
+PLACE - none
+
+### 06:12:54 5. recovery: delete the lost container, then its host
+DELETE /addon/containers/big
+  job ended: finished
+  error: None
+     2026-12-06T06:12:54Z ctr-tenant-a-2$ doas -n /usr/local/bin/vdc-host rm big
+     2026-12-06T06:12:57Z ctr-tenant-a-2 did not answer (ssh: connect to host 10.100.20.11 port 22: No route to host); the container goes with the host
+     2026-12-06T06:12:57Z container big deleted
+DELETE /addon/containers/hosts/ctr-tenant-a-2
+  job ended: finished
+  error: None
+     2026-12-06T06:12:59Z deleting VM ctr-tenant-a-2 (DELETE /tenant/vms/ctr-tenant-a-2)
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+nothing to delete (keep 0 empty per tenant)
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+
+### 06:13:09 6. hv101 comes back: does the deleted host's VM come back too?
+   0:09  hv101   [#######] 7/7  Ready in hubctl nodes
+
+  VM       NODE     RESULT   TIME
+  hv101    hv101    ok       0:09
+NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
+hub      10.20.0.2      52:54:00:20:00:02 Ready     1      441/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 Ready     0      1465/1977 MB
+hv102    10.20.1.102    52:54:00:21:01:02 NotReady  0      1465/1977 MB
+hv103    10.20.1.103    52:54:00:21:01:03 NotReady  0      1465/1977 MB
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ Id   Name             State
+---------------------------------
+ -    ctr-tenant-a-2   shut off
+

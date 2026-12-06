@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# orphans.sh: find guests that a spoke still has but the hub no longer knows, and remove them.
+# Run on the hub host, as root, from anywhere:
+#
+#   ./orphans.sh            list them (dry run)
+#   ./orphans.sh --apply    remove them, with the kit's own lab-guest del on the spoke
+#
+# Why: when a laptop is lost, its guests are deleted through the API while its spokes are off
+# (runbook: recover after a laptop is lost). The hub forgets them, but the spokes still hold the
+# stopped domains and their disks. When the laptop comes back, a new guest with the same name on
+# that spoke fails ("guest NAME already exists"), and the container add-on reuses host names
+# (ctr-<tenant>-N), so the next scale-up can fail exactly there.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+KIT=${VDC_KIT:-$HERE/../../vdc-cluster}
+K="$KIT/cluster.sh"
+[ -x "$K" ] || { echo "no kit at $KIT (set VDC_KIT)" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+APPLY=0; [ "${1:-}" = --apply ] && APPLY=1
+
+known=$("$K" hubctl vms | awk 'NR>1 {print $1}')
+nodes=$("$K" hubctl nodes | awk 'NR>1 && $4=="Ready" {print $1}')
+found=0 rc=0
+for n in $nodes; do
+  for g in $("$K" hubctl exec "$n" lab-guest list 2>/dev/null | awk '{print $1}'); do
+    printf '%s\n' "$known" | grep -qx "$g" && continue
+    found=1
+    if [ "$APPLY" = 1 ]; then
+      if "$K" hubctl exec "$n" lab-guest del "$g" >/dev/null 2>&1; then echo "  $n  $g  removed"
+      else echo "  $n  $g  FAILED to remove"; rc=1; fi
+    else
+      echo "  $n  $g  orphan (on the spoke, unknown to the hub)"
+    fi
+  done
+done
+[ "$found" = 1 ] || echo "no orphan guests on the Ready spokes"
+[ "$found" = 1 ] && [ "$APPLY" = 0 ] && echo "dry run: add --apply to remove them"
+exit $rc

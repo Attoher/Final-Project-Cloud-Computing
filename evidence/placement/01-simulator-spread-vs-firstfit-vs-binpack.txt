@@ -1,0 +1,108 @@
+### nodes=examples/basic.txt requests=examples/requests.txt
+
+== ./spread.sh: 6 placed, 6 not placed (b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hub           2    704/1465 MB   2/2      26   1.8  b-web1
+  hv101         2    704/1465 MB   2/2      35     2  -
+  hv102         2    704/1465 MB   2/2      15   2.5  a-web1,c-test1
+  hv201         4   2752/3433 MB   6/4      27   2.5  a-web2,a-db1,c-test2
+
+== ./firstfit.sh: 8 placed, 4 not placed (b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hub           4   1408/1465 MB   4/2      38   3.2  a-web1,a-web2,c-test1
+  hv101         4   1408/1465 MB   4/2      47   3.5  b-web1,c-test2
+  hv102         1   1024/1465 MB   2/2      15   2.5  a-db1
+  hv201         3   3072/3433 MB   6/4      27   2.5  b-k8s-cp1,b-k8s-w1
+
+== ./binpack.py: 8 placed, 4 not placed (b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hub           4   1408/1465 MB   4/2      38   3.2  a-web2,b-web1,c-test1
+  hv101         4   1408/1465 MB   4/2      47   3.5  a-web1,c-test2
+  hv102         1   1024/1465 MB   2/2      15   2.5  a-db1
+  hv201         3   3072/3433 MB   6/4      27   2.5  b-k8s-cp1,b-k8s-w1
+
+== comparison
+  PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
+  ./spread.sh           6          3      13.9%      2.5%           4
+  ./firstfit.sh         8          4      10.7%      3.5%           3
+  ./binpack.py          8          4      10.7%      3.5%          18
+  RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
+
+### nodes=examples/full.txt requests=examples/requests.txt
+
+== ./spread.sh: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1016/1465 MB   4/2      66   4.8  b-web1
+  hv102         6   2944/3433 MB   6/2      64     6  a-web1,a-web2,c-test1,c-test2
+  hv103         0      0/3433 MB   0/2       2     1  -
+
+== ./firstfit.sh: 9 placed, 3 not placed (b-k8s-w2, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         6   1400/1465 MB   6/2      78   6.2  a-web1,c-test1,c-test2
+  hv102         4   3072/3433 MB   5/2      58   5.2  a-web2,a-db1
+  hv103         4   3328/3433 MB   6/2      38   5.5  b-web1,b-k8s-cp1,b-k8s-w1,c-app1
+
+== ./binpack.py: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1016/1465 MB   4/2      66   4.8  a-web1
+  hv102         6   2944/3433 MB   6/2      64     6  a-web2,b-web1,c-test1,c-test2
+  hv103         0      0/3433 MB   0/2       2     1  -
+
+== comparison
+  PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
+  ./spread.sh           5          2      37.2%      6.0%           3
+  ./firstfit.sh         9          3       3.2%      6.2%           2
+  ./binpack.py          5          2      37.2%      6.0%          15
+  RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
+
+### nodes=examples/noisy.txt requests=examples/requests.txt
+
+== ./spread.sh: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      67   4.5  b-web1,c-test2
+  hv102         4   1408/1465 MB   4/2      30   4.2  a-web1,a-web2,c-test1
+  hv201         1    512/3433 MB   2/4      70    42  -
+
+== ./firstfit.sh: 8 placed, 4 not placed (b-k8s-w1, b-k8s-w2, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      67   4.5  a-web1,c-test1
+  hv102         4   1408/1465 MB   4/2      30   4.2  a-web2,b-web1,c-test2
+  hv201         4   3328/3433 MB   7/4      85  43.9  a-db1,b-k8s-cp1,c-app1
+
+== ./binpack.py: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      67   4.5  a-web1,c-test2
+  hv102         4   1408/1465 MB   4/2      30   4.2  a-web2,b-web1,c-test1
+  hv201         1    512/3433 MB   2/4      70    42  -
+
+== comparison
+  PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
+  ./spread.sh           5          2      38.3%     42.0%           2
+  ./firstfit.sh         8          3       0.4%     43.9%           2
+  ./binpack.py          5          2      38.3%     42.0%          15
+  RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
+
+### nodes=examples/newnode.txt requests=examples/requests.txt
+
+== ./spread.sh: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      42   3.5  a-web2,c-test1
+  hv301         3   1216/1465 MB   3/2       0     0  a-web1,b-web1,c-test2
+
+== ./firstfit.sh: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      42   3.5  a-web1,c-test1
+  hv301         3   1216/1465 MB   3/2       0     0  a-web2,b-web1,c-test2
+
+== ./binpack.py: 5 placed, 7 not placed (a-db1, b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hv101         4   1408/1465 MB   4/2      42   3.5  a-web1,c-test1
+  hv301         3   1216/1465 MB   3/2       0     0  a-web2,b-web1,c-test2
+
+== comparison
+  PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
+  ./spread.sh           5          2       6.6%      3.5%           2
+  ./firstfit.sh         5          2       6.6%      3.5%           2
+  ./binpack.py          5          2       6.6%      3.5%          15
+  RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
+
