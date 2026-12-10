@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+"""paasrouter: the PaaS router and scaling for apps on the vdc-containers service.
+
+Every app has
+  replicas   containers <app>-1, <app>-2, ...  (expose internal: <host address>:<host port>)
+  a router   container <app>-router, nginx, in front of the replicas, on one fixed campus port
+
+and this tool keeps the router's upstream list in step with the replicas, measures the request
+rate at the router, scales the replicas on it, and replaces replicas or the router when their
+container host is lost. It talks only to the container service and the cloud API, with a tenant
+login (final project rule 2), and to its own routers over HTTP: no ssh, no docker, no hubctl.
+
+The router is told its upstreams with an HTTP PUT to /__router/upstreams.conf and reports its
+request counter at /__router/status, both only with its key (header X-Router-Key, kept in the
+router container's env). A loop inside the router reloads nginx when the list changes, and keeps
+the old list if the new one is invalid. Not with the add-on's exec: vdc-host accepts only a
+one-word command there (its `need` check compares the argument count the wrong way round), and
+exec goes over SSH to the host, which is slow and times out when the host is busy.
+
+It runs where the tenant subnet is reachable (the hub host: the main PC routes to every tenant
+subnet), because the routers' control path and the replicas' health checks use their internal
+addresses.
+
+    paasrouter.py create APP IMAGE --port 80 [--replicas 2] [--campus-port 47100] [--env K=V]...
+    paasrouter.py status APP
+    paasrouter.py scale APP N
+    paasrouter.py sync APP              router upstreams = the replicas that answer now
+    paasrouter.py rate APP [--seconds 10]
+    paasrouter.py heal APP              replace replicas / router whose host is lost
+    paasrouter.py rollout APP IMAGE     rolling update, one replica at a time
+    paasrouter.py autoscale APP --min 1 --max 6 --target 20 [--csv FILE]
+    paasrouter.py delete APP
+
+Login: VDC_URL (default http://127.0.0.1:8080, the portal, which passes /auth, /tenant and
+/addon on), VDC_USER, VDC_PASS: a tenant account.
+"""
+import argparse, base64, csv, json, math, os, re, secrets, signal, socket, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+ADDON = "/addon/containers"
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,22}$")          # <app>-router must fit the add-on's 31 characters
+ROUTER_IMAGE, ROUTER_MEM, ROUTER_CPUS = "nginx:alpine", 64, 1.0
+
+
+def log(msg):
+    print(f"{datetime.now().strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+class Fail(Exception):
+    pass
+
+
+# ------------------------------------------------------------------------------- API client
+class Api:
+    def __init__(self, url, user, password):
+        if not user or not password:
+            raise Fail("set VDC_USER and VDC_PASS (a tenant account)")
+        self.url, self.user, self.password, self.token = url.rstrip("/"), user, password, None
+        self.login()
+
+    def login(self):
+        data = urllib.parse.urlencode({"username": self.user, "password": self.password}).encode()
+        try:
+            with urllib.request.urlopen(self.url + "/auth/token", data=data, timeout=30) as r:
+                self.token = json.load(r)["access_token"]
+        except (urllib.error.URLError, KeyError, ValueError) as e:
+            raise Fail(f"login as {self.user} at {self.url} failed: {e}")
+
+    def call(self, method, path, body=None, ok404=False, _again=True):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and _again:                 # a login lasts 8 hours; the autoscaler runs longer
+                self.login()
+                return self.call(method, path, body, ok404, _again=False)
+            if e.code == 404 and ok404:
+                return None
+            raw = e.read().decode(errors="replace")
+            try:
+                raw = json.loads(raw).get("detail", raw)
+            except ValueError:
+                pass
+            raise Fail(f"{method} {path}: {e.code} {raw}")
+        except (urllib.error.URLError, OSError) as e:
+            raise Fail(f"{method} {path}: {getattr(e, 'reason', e)}")
+
+    def wait(self, answer, timeout=900):
+        """follow an add-on job ({"job", "status_url"}) until it ends; raise if it failed"""
+        if not answer or "status_url" not in answer:
+            return answer
+        end = time.time() + timeout
+        while time.time() < end:
+            j = self.call("GET", answer["status_url"])
+            if j["state"] == "finished":
+                return j
+            if j["state"] in ("failed", "unknown"):
+                raise Fail(f"job {j['kind']} {j['target']}: {j['error']}")
+            time.sleep(2)
+        raise Fail(f"job {answer['job']} did not end in {timeout} s")
+
+
+# ------------------------------------------------------------------------------- the app's containers
+def is_replica(app, name):
+    return re.fullmatch(re.escape(app) + r"-\d+", name) is not None
+
+
+def router_name(app):
+    return f"{app}-router"
+
+
+def containers(api):
+    return api.call("GET", ADDON)
+
+
+def replicas_of(app, cs):
+    return sorted((c for c in cs if is_replica(app, c["name"])), key=lambda c: int(c["name"].rsplit("-", 1)[1]))
+
+
+def router_of(app, cs):
+    return next((c for c in cs if c["name"] == router_name(app)), None)
+
+
+def placed(c):
+    return bool(c.get("address") and c.get("ports") and c["ports"][0].get("host_port"))
+
+
+def endpoint(c):
+    return f"{c['address']}:{c['ports'][0]['host_port']}"
+
+
+def app_spec(app, cs):
+    """what a new replica runs: the newest replica's settings, else what the router keeps in its env"""
+    reps = [c for c in replicas_of(app, cs) if c["status"] == "running"]
+    if reps:
+        r = reps[-1]
+        return dict(image=r["image"], command=r["command"], env=r["env"], cpus=r["cpus"], mem_mb=r["mem_mb"],
+                    port=r["ports"][0]["port"])
+    rt = router_of(app, cs)
+    if rt and "APP_SPEC" in rt["env"]:
+        return json.loads(base64.b64decode(rt["env"]["APP_SPEC"]))
+    raise Fail(f"no replica and no router of {app}: create it first")
+
+
+# ------------------------------------------------------------------------------- health
+def tcp_ok(addr, timeout=2.0):
+    host, port = addr.rsplit(":", 1)
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def host_states(api):
+    """power state of the tenant's VMs (the container hosts), from the cloud API"""
+    return {v["name"]: v.get("state") for v in api.call("GET", "/tenant/vms?state=true")}
+
+
+def healthy(c, vms):
+    """the container runs and answers: its host VM runs, and its port takes a TCP connection.
+    Both, so a busy host (slow, but its kernel still accepts) is not taken for a lost one."""
+    return (c["status"] == "running" and placed(c) and vms.get(c["host"]) == "running" and tcp_ok(endpoint(c)))
+
+
+# ------------------------------------------------------------------------------- the router
+def upstreams_conf(eps):
+    return "".join(f"server {e} max_fails=1 fail_timeout=10s;\n" for e in eps) or \
+        "server 127.0.0.1:9 down;\n"                     # no replica: answer 502, keep nginx valid
+
+
+def router_conf(key):
+    return f"""upstream app {{
+    include /var/lib/__router/upstreams.conf;
+    keepalive 32;
+}}
+server {{
+    listen 80;
+    access_log off;
+    location = /__router/status {{
+        if ($http_x_router_key != "{key}") {{ return 403; }}
+        stub_status;
+    }}
+    location = /__router/upstreams.conf {{
+        if ($http_x_router_key != "{key}") {{ return 403; }}
+        limit_except PUT {{ deny all; }}
+        root /var/lib;
+        dav_methods PUT;
+        client_body_temp_path /var/lib/__router/tmp;
+        dav_access user:rw group:r all:r;
+    }}
+    location / {{
+        proxy_pass http://app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 1s;
+        proxy_next_upstream error timeout http_502 http_503;
+        proxy_next_upstream_tries 3;
+        add_header X-Upstream $upstream_addr always;
+    }}
+}}
+"""
+
+
+def router_start(key, eps):
+    """the router container's command: write the configs, start a loop that reloads nginx when a
+    new upstream list arrives (and puts the last good one back if nginx rejects it), run nginx"""
+    d = "/var/lib/__router"
+    conf = base64.b64encode(router_conf(key).encode()).decode()
+    ups = base64.b64encode(upstreams_conf(eps).encode()).decode()
+    # one statement per line: the configs are in place before nginx starts, and only the reload
+    # loop runs in the background
+    script = "\n".join([
+        "set -e",
+        f"mkdir -p {d}/tmp",
+        f"echo {ups} | base64 -d > {d}/upstreams.conf",
+        f"cp {d}/upstreams.conf {d}/good.conf",
+        f"chown -R nginx {d}",
+        f"echo {conf} | base64 -d > /etc/nginx/conf.d/default.conf",
+        "nginx -t -q",
+        f"( set +e; while sleep 1; do cmp -s {d}/upstreams.conf {d}/good.conf && continue; "
+        f"if nginx -t -q 2>/dev/null; then nginx -s reload && cp {d}/upstreams.conf {d}/good.conf; "
+        f"else cp {d}/good.conf {d}/upstreams.conf; fi; done ) &",
+        "exec nginx -g 'daemon off;'",
+    ])
+    return ["sh", "-c", script]
+
+
+def router_url(api, rt):
+    """where this tool reaches the router: its internal address (on the hub host), or its campus
+    port with VDC_ROUTER_VIA=campus (from a machine outside the tenant subnet)"""
+    if os.environ.get("VDC_ROUTER_VIA") == "campus":
+        p = campus_port_of(api, rt)
+        if p:
+            return "http://" + p["connect"]
+    return "http://" + endpoint(rt)
+
+
+def router_http(api, rt, method, path, body=None, timeout=5):
+    req = urllib.request.Request(router_url(api, rt) + path, data=body, method=method,
+                                 headers={"X-Router-Key": rt["env"].get("ROUTER_KEY", "")})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode()
+    except (urllib.error.URLError, OSError) as e:
+        raise Fail(f"router {rt['name']} {method} {path}: {getattr(e, 'reason', e)}")
+
+
+def campus_port_of(api, rt):
+    """the campus port that leads to this router container, from GET /tenant/ports"""
+    if not rt or not placed(rt):
+        return None
+    for p in api.call("GET", "/tenant/ports"):
+        if p["target"] == rt["host"] and p["port"] == rt["ports"][0]["host_port"]:
+            return p
+    return None
+
+
+def create_router(api, app, spec, eps, campus_port=None):
+    key = secrets.token_hex(16)
+    env = {"APP": app, "ROUTER_KEY": key, "APP_SPEC": base64.b64encode(json.dumps(spec).encode()).decode()}
+    log(f"router {router_name(app)}: creating ({len(eps)} replica(s) behind it)")
+    api.wait(api.call("POST", ADDON, {"name": router_name(app), "image": ROUTER_IMAGE, "mem_mb": ROUTER_MEM,
+                                      "cpus": ROUTER_CPUS, "ports": [80], "expose": "internal", "env": env,
+                                      "command": router_start(key, eps)}))
+    rt = api.call("GET", f"{ADDON}/{router_name(app)}")
+    body = {"target": rt["host"], "port": rt["ports"][0]["host_port"], "protocol": "tcp"}
+    if campus_port:
+        api.call("DELETE", f"/tenant/ports/{campus_port}", ok404=True)     # still on the old router, if lost
+        body["campus_port"] = campus_port
+    p = api.call("POST", "/tenant/ports", body)
+    log(f"router {router_name(app)} on {rt['host']}, campus URL http://{p['connect']}/")
+    return rt
+
+
+def push_upstreams(api, rt, eps):
+    """PUT the list; the router's loop picks it up within a second. Wait until it took it."""
+    router_http(api, rt, "PUT", "/__router/upstreams.conf", upstreams_conf(eps).encode())
+    time.sleep(1.5)
+
+
+def sync(api, app, cs=None, vms=None, exclude=()):
+    """the router's upstreams = the replicas that answer now (minus exclude); returns them"""
+    cs = cs if cs is not None else containers(api)
+    vms = vms if vms is not None else host_states(api)
+    rt = router_of(app, cs)
+    if not rt or not healthy(rt, vms):
+        raise Fail(f"router of {app} is {'missing' if not rt else 'not answering'}: paasrouter.py heal {app}")
+    eps = [endpoint(c) for c in replicas_of(app, cs) if c["name"] not in exclude and healthy(c, vms)]
+    push_upstreams(api, rt, eps)
+    log(f"router {rt['name']}: {len(eps)} upstream(s) {' '.join(eps)}")
+    return eps
+
+
+# ------------------------------------------------------------------------------- replicas
+def free_index(app, names):
+    used = {int(n.rsplit("-", 1)[1]) for n in names if is_replica(app, n)}
+    return next(i for i in range(1, 1000) if i not in used)
+
+
+def drop_broken_hosts(api):
+    """delete empty container hosts in state error (a host whose VM could not be created). They
+    still count against --max-hosts, so one failed attempt would block every later new host."""
+    for h in api.call("GET", ADDON + "/hosts"):
+        if h["status"] == "error" and not h["containers"] and not h["stacks"]:
+            log(f"container host {h['name']} is broken ({(h.get('error') or '')[:120]}) and empty: deleting it")
+            try:
+                api.wait(api.call("DELETE", f"{ADDON}/hosts/{h['name']}"), 600)
+            except Fail as e:
+                log(f"  not deleted: {e}")
+
+
+def add_replicas(api, app, n, spec):
+    """n new replicas, created in parallel (the add-on runs each in its own job)"""
+    drop_broken_hosts(api)
+    taken = [c["name"] for c in containers(api)]
+    names = []
+    for _ in range(n):
+        names.append(f"{app}-{free_index(app, taken + names)}")
+    body = lambda nm: {"name": nm, "image": spec["image"], "command": spec.get("command") or [], "env": spec.get("env") or {},
+                       "cpus": spec.get("cpus", 0.25), "mem_mb": spec.get("mem_mb", 64), "ports": [spec["port"]],
+                       "expose": "internal"}
+    log(f"replicas: adding {', '.join(names)}")
+    ok = []
+
+    def one(nm):
+        try:
+            api.wait(api.call("POST", ADDON, body(nm)))
+            ok.append(nm)
+        except Fail as e:
+            log(f"replica {nm} failed: {e}")
+            try:
+                api.wait(api.call("DELETE", f"{ADDON}/{nm}", ok404=True), 300)   # don't keep an error record
+            except Fail:
+                pass
+
+    with ThreadPoolExecutor(max_workers=max(1, n)) as ex:
+        list(ex.map(one, names))
+    return ok
+
+
+def remove_containers(api, names):
+    def one(nm):
+        try:
+            api.wait(api.call("DELETE", f"{ADDON}/{nm}", ok404=True), 300)
+        except Fail as e:
+            log(f"{nm}: not removed: {e}")
+    with ThreadPoolExecutor(max_workers=max(1, len(names))) as ex:
+        list(ex.map(one, names))
+
+
+def scale(api, app, n):
+    cs, vms = containers(api), host_states(api)
+    reps = [c for c in replicas_of(app, cs) if healthy(c, vms)]
+    if n > len(reps):
+        add_replicas(api, app, n - len(reps), app_spec(app, cs))
+        sync(api, app)
+    elif n < len(reps):
+        gone = [c["name"] for c in reps[n:]]                          # the newest go first
+        log(f"replicas: removing {', '.join(gone)} (router first, so no new request goes to them)")
+        sync(api, app, cs, vms, exclude=set(gone))
+        remove_containers(api, gone)
+    else:
+        log(f"{app} already has {n} replica(s)")
+
+
+def wait_answering(api, names, timeout=90):
+    """wait until these containers run and take TCP connections; returns the ones that do"""
+    end = time.time() + timeout
+    while True:
+        cs, vms = containers(api), host_states(api)
+        up = [c["name"] for c in cs if c["name"] in names and healthy(c, vms)]
+        if len(up) == len(names) or time.time() > end:
+            return up
+        time.sleep(2)
+
+
+def rollout(api, app, image, env=None):
+    """rolling update: one replica at a time, start a new one with the new image, put it behind the
+    router once it answers, then take an old one out of the router and delete it. The app keeps at
+    least as many answering replicas as before. If a new replica does not answer, stop: delete it,
+    keep the old ones, and fail (the deploy pipeline then rolls back)."""
+    cs, vms = containers(api), host_states(api)
+    old = [c["name"] for c in replicas_of(app, cs)]
+    if not old:
+        raise Fail(f"{app} has no replicas: create it first")
+    spec = app_spec(app, cs)
+    spec = dict(spec, image=image, env={**(spec.get("env") or {}), **(env or {})})
+    log(f"rollout {app}: {len(old)} replica(s) to {image}, one at a time")
+    for i, nm in enumerate(old, 1):
+        new = add_replicas(api, app, 1, spec)
+        if not new or not wait_answering(api, new):
+            remove_containers(api, new)
+            sync(api, app)
+            raise Fail(f"rollout {app}: the new replica does not answer; stopped after {i - 1} of {len(old)}, "
+                       f"old replicas kept")
+        sync(api, app, exclude={nm})           # the new one in, the old one out: no request goes to it now
+        remove_containers(api, [nm])
+        log(f"rollout {app}: {i}/{len(old)} done ({nm} -> {new[0]})")
+    log(f"rollout {app}: finished, every replica runs {image}")
+
+
+def scale_down_hosts(api, keep=1):
+    """Part 1's scale-down procedure (provider/capacity/scale-down.sh): delete empty ready container
+    hosts, keeping `keep` warm"""
+    hosts = api.call("GET", ADDON + "/hosts")
+    empty = sorted(h["name"] for h in hosts if h["status"] == "ready" and not h["containers"] and not h["stacks"])
+    for h in empty[keep:]:
+        log(f"container host {h} is empty: deleting it")
+        try:
+            api.wait(api.call("DELETE", f"{ADDON}/hosts/{h}"), 600)
+        except Fail as e:
+            log(f"  not deleted: {e}")
+
+
+# ------------------------------------------------------------------------------- rate
+def sample(api, rt):
+    t0 = time.time()
+    out = router_http(api, rt, "GET", "/__router/status")
+    m = re.search(r"\n\s*(\d+)\s+(\d+)\s+(\d+)", out)
+    if not m:
+        raise Fail(f"router {rt['name']}: unexpected status {out[:200]!r}")
+    return int(m.group(3)), (t0 + time.time()) / 2
+
+
+def rate_between(a, b):
+    (n1, t1), (n2, t2) = a, b
+    if n2 < n1:                       # the router was recreated: its counter started again
+        return None
+    return max(0.0, (n2 - n1 - 1) / max(t2 - t1, 0.001))       # minus our own status request
+
+
+# ------------------------------------------------------------------------------- heal
+def heal(api, app):
+    """replace what runs on a lost host: the router (same campus port) and the replicas (same count).
+    Lost = its host VM is not running, or its port takes no connection, checked twice 3 s apart."""
+    cs = containers(api)
+    reps, rt = replicas_of(app, cs), router_of(app, cs)
+    if not reps and not rt:
+        raise Fail(f"no app {app}")
+    vms = host_states(api)
+    bad = {c["name"] for c in reps + ([rt] if rt else []) if not healthy(c, vms)}
+    if bad:
+        time.sleep(3)
+        vms = host_states(api)
+        bad = {nm for nm in bad if not healthy(next(c for c in cs if c["name"] == nm), vms)}
+    router_bad = rt is None or rt["name"] in bad
+    lost = [c["name"] for c in reps if c["name"] in bad]
+    if not lost and not router_bad:
+        log(f"{app}: everything answers, nothing to heal")
+        return False
+    spec = app_spec(app, cs)
+    port = campus_port_of(api, rt) if router_bad and rt else None
+    cp = port["campus_port"] if port else None
+    # 1. take the lost containers out (the add-on drops them without reaching their host)
+    if lost:
+        log(f"replicas lost: {', '.join(lost)}")
+        remove_containers(api, lost)
+    if router_bad and rt:
+        log(f"router {rt['name']} lost (host {rt['host']} {vms.get(rt['host'])}): recreating it on campus port {cp}")
+        remove_containers(api, [rt["name"]])
+    # 2. delete the lost hosts that are now empty, before anything new is created: a lost host
+    #    still counts against --max-hosts, and the replacements may need a new host
+    lost_hosts = {c["host"] for c in cs if c["name"] in bad and placed(c) and vms.get(c["host"]) != "running"}
+    for h in sorted(lost_hosts):
+        if not any(c["host"] == h for c in containers(api)):
+            log(f"container host {h} is lost and now empty: deleting it")
+            try:
+                api.wait(api.call("DELETE", f"{ADDON}/hosts/{h}"), 600)
+            except Fail as e:
+                log(f"  not deleted: {e}")
+    # 3. recreate: the router first (the live replicas behind it at once), then the replicas
+    if router_bad:
+        create_router(api, app, spec, [endpoint(c) for c in reps if c["name"] not in bad], cp)
+    if lost:
+        add_replicas(api, app, len(lost), spec)
+    sync(api, app)
+    return True
+
+
+# ------------------------------------------------------------------------------- commands
+def cmd_create(api, a):
+    if not NAME.match(a.app):
+        raise Fail("APP: a-z, 0-9 and -, starting with a letter, at most 23 characters")
+    cs = containers(api)
+    if router_of(a.app, cs) or replicas_of(a.app, cs):
+        raise Fail(f"{a.app} exists (paasrouter.py status {a.app})")
+    env = dict(kv.split("=", 1) for kv in a.env)
+    spec = dict(image=a.image, command=[], env=env, cpus=a.cpus, mem_mb=a.mem, port=a.port)
+    names = add_replicas(api, a.app, a.replicas, spec)
+    cs, vms = containers(api), host_states(api)
+    eps = [endpoint(c) for c in replicas_of(a.app, cs) if c["name"] in names and healthy(c, vms)]
+    create_router(api, a.app, spec, eps, a.campus_port)
+
+
+def cmd_status(api, a):
+    cs, vms = containers(api), host_states(api)
+    rt, reps = router_of(a.app, cs), replicas_of(a.app, cs)
+    if not rt and not reps:
+        raise Fail(f"no app {a.app}")
+    p = campus_port_of(api, rt) if rt else None
+    print(f"app      {a.app}")
+    print(f"url      {'http://' + p['connect'] + '/' if p else '(no campus port)'}")
+    if rt:
+        print(f"router   {rt['name']:<16} {rt['host'] or '-':<16} {'ok' if healthy(rt, vms) else 'NOT ANSWERING'}  "
+              f"{endpoint(rt) if placed(rt) else ''}")
+    hosts = {}
+    for c in reps:
+        hosts.setdefault(c["host"], []).append(c["name"])
+        print(f"replica  {c['name']:<16} {c['host'] or '-':<16} {'ok' if healthy(c, vms) else 'NOT ANSWERING'}  "
+              f"{endpoint(c) if placed(c) else c['status']}")
+    print(f"spread   {len(reps)} replica(s) on {len(hosts)} host(s): " +
+          ", ".join(f"{h} {len(v)}" for h, v in hosts.items()))
+
+
+def cmd_rate(api, a):
+    rt = router_of(a.app, containers(api))
+    if not rt:
+        raise Fail(f"no router of {a.app}")
+    s1 = sample(api, rt)
+    time.sleep(a.seconds)
+    s2 = sample(api, rt)
+    r = rate_between(s1, s2)
+    print(f"{a.app}: {r:.1f} requests/s over {s2[1] - s1[1]:.1f} s" if r is not None else "counter restarted, try again")
+
+
+def cmd_autoscale(api, a):
+    """target tracking: replicas = ceil(rate / target), clamped to min..max. Up at once; down one
+    replica at a time, after the rate has asked for fewer for --down-after rounds in a row. Each
+    round also checks that the router and the replicas answer, and heals after two failed rounds.
+    Stops cleanly on Ctrl-C or SIGTERM (a script's `cmd &` ignores SIGINT, so use kill -TERM)."""
+    def _stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+    out = w = None
+    if a.csv:
+        new = not os.path.exists(a.csv)
+        out = open(a.csv, "a", newline="")
+        w = csv.writer(out)
+        if new:
+            w.writerow(["time", "rps", "replicas", "wanted", "hosts", "action"])
+    low, prev, strikes = 0, None, 0
+    log(f"autoscale {a.app}: {a.min}..{a.max} replicas, {a.target} requests/s each, every {a.interval} s"
+        + (f", csv {a.csv}" if a.csv else ""))
+    try:
+        while True:
+            t_round = time.time()
+            action, rps, want, n = "", None, None, None
+            try:
+                cs, vms = containers(api), host_states(api)
+                rt = router_of(a.app, cs)
+                reps = replicas_of(a.app, cs)
+                up = [c for c in reps if healthy(c, vms)]
+                rt_ok = rt is not None and healthy(rt, vms)
+                if a.heal and (not rt_ok or len(up) < len(reps)):
+                    strikes += 1
+                    log(f"{'router' if not rt_ok else 'a replica'} does not answer (round {strikes})")
+                    if strikes >= 2:
+                        action = "heal" if heal(api, a.app) else ""
+                        strikes, prev = 0, None
+                else:
+                    strikes = 0
+                if not action and rt_ok:
+                    cur = sample(api, rt)
+                    rps = rate_between(prev, cur) if prev else None
+                    prev = cur
+                    n = len(up)
+                    want = n if rps is None else min(a.max, max(a.min, math.ceil(rps / a.target)))
+                    if strikes and want != n:
+                        # something does not answer and heal comes next round: don't scale now, or
+                        # the add-on may put new replicas on the host that is going (it still lists it ready)
+                        log(f"{rps:.1f} req/s wants {want}, but waiting for the heal first")
+                    elif want > n:
+                        log(f"{rps:.1f} req/s > {n} x {a.target}: scale up to {want}")
+                        scale(api, a.app, want)
+                        action, low = f"up {n}->{want}", 0
+                    elif want < n:
+                        low += 1
+                        if low >= a.down_after:
+                            log(f"{rps:.1f} req/s for {low} rounds: scale down to {n - 1}")
+                            scale(api, a.app, n - 1)
+                            if a.scale_down_hosts:
+                                scale_down_hosts(api, a.keep_hosts)
+                            action, low = f"down {n}->{n - 1}", 0
+                    else:
+                        low = 0
+            except Fail as e:
+                log(f"round failed: {e}")
+                action = "error"
+            try:
+                hosts = len([h for h in api.call("GET", ADDON + "/hosts") if h["status"] == "ready"])
+                reps_now = len([c for c in replicas_of(a.app, containers(api)) if c["status"] == "running"])
+            except Fail:
+                hosts = reps_now = ""
+            log(f"rate {'-' if rps is None else f'{rps:.1f}'} req/s  replicas {reps_now}  wanted {want if want is not None else '-'}"
+                f"  hosts {hosts}  {action}")
+            if w:
+                w.writerow([datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            "" if rps is None else round(rps, 2), reps_now, "" if want is None else want, hosts, action])
+                out.flush()
+            time.sleep(max(0.0, a.interval - (time.time() - t_round)))
+    except KeyboardInterrupt:
+        log("stopped")
+    finally:
+        if out:
+            out.close()
+
+
+def cmd_delete(api, a):
+    cs = containers(api)
+    rt = router_of(a.app, cs)
+    if rt:
+        p = campus_port_of(api, rt)
+        if p:
+            api.call("DELETE", f"/tenant/ports/{p['campus_port']}", ok404=True)
+    names = [c["name"] for c in replicas_of(a.app, cs)] + ([rt["name"]] if rt else [])
+    if not names:
+        raise Fail(f"no app {a.app}")
+    log(f"deleting {', '.join(names)}")
+    remove_containers(api, names)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("create", help="replicas + router + campus port")
+    c.add_argument("app"); c.add_argument("image")
+    c.add_argument("--port", type=int, required=True, help="the port the app listens on in its container")
+    c.add_argument("--replicas", type=int, default=2)
+    c.add_argument("--mem", type=int, default=64, help="MB per replica")
+    c.add_argument("--cpus", type=float, default=0.25)
+    c.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    c.add_argument("--campus-port", type=int, help="a fixed campus port (default: the next free one)")
+    for n in ("status", "sync", "heal", "delete"):
+        sub.add_parser(n).add_argument("app")
+    s = sub.add_parser("scale"); s.add_argument("app"); s.add_argument("n", type=int)
+    o = sub.add_parser("rollout", help="rolling update to a new image, one replica at a time")
+    o.add_argument("app"); o.add_argument("image")
+    o.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="set or change an env var")
+    r = sub.add_parser("rate"); r.add_argument("app"); r.add_argument("--seconds", type=float, default=10)
+    x = sub.add_parser("autoscale")
+    x.add_argument("app")
+    x.add_argument("--min", type=int, default=1); x.add_argument("--max", type=int, default=6)
+    x.add_argument("--target", type=float, default=20, help="requests/s one replica should take")
+    x.add_argument("--interval", type=float, default=10, help="seconds between measurements")
+    x.add_argument("--down-after", type=int, default=3, help="rounds of low rate before one replica goes")
+    x.add_argument("--csv", help="append time, rate, replicas, hosts to this file (for the graph)")
+    x.add_argument("--no-heal", dest="heal", action="store_false", help="don't replace lost replicas")
+    x.add_argument("--no-host-scale-down", dest="scale_down_hosts", action="store_false",
+                   help="don't delete empty container hosts after scaling down")
+    x.add_argument("--keep-hosts", type=int, default=1, help="empty container hosts to keep warm")
+    a = ap.parse_args()
+    try:
+        api = Api(os.environ.get("VDC_URL", "http://127.0.0.1:8080"), os.environ.get("VDC_USER"), os.environ.get("VDC_PASS"))
+        {"create": cmd_create, "status": cmd_status, "rate": cmd_rate, "autoscale": cmd_autoscale, "delete": cmd_delete,
+         "sync": lambda api, a: sync(api, a.app), "heal": lambda api, a: heal(api, a.app),
+         "scale": lambda api, a: scale(api, a.app, a.n),
+         "rollout": lambda api, a: rollout(api, a.app, a.image, dict(kv.split("=", 1) for kv in a.env))}[a.cmd](api, a)
+    except Fail as e:
+        sys.exit(f"paasrouter: {e}")
+
+
+if __name__ == "__main__":
+    main()

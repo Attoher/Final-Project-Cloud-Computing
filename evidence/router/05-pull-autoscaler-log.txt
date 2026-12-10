@@ -1,0 +1,39 @@
+22:35:47 autoscale demo: 9..9 replicas, 20 requests/s each, every 10.0 s, csv evidence/router/pull-autoscale.csv
+22:35:48 rate - req/s  replicas 9  wanted 9  hosts 2  
+22:35:58 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:08 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:18 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:33 a replica does not answer (round 1)
+22:36:33 20.0 req/s wants 9, but waiting for the heal first
+22:36:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:42 a replica does not answer (round 2)
+22:36:57 replicas lost: demo-8, demo-9
+22:37:01 container host ctr-tenant-a-2 is lost and now empty: deleting it
+22:37:11 replicas: adding demo-8, demo-9
+22:39:12 router demo-router: 9 upstream(s) 10.100.20.10:20001 10.100.20.10:20004 10.100.20.10:20002 10.100.20.10:20008 10.100.20.10:20007 10.100.20.10:20006 10.100.20.10:20005 10.100.20.11:20000 10.100.20.11:20001
+22:39:12 rate - req/s  replicas 9  wanted -  hosts 2  heal
+22:39:13 rate - req/s  replicas 9  wanted 9  hosts 2  
+22:39:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:48 a replica does not answer (round 1)
+22:39:48 20.0 req/s wants 9, but waiting for the heal first
+22:39:48 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:53 rate 20.1 req/s  replicas 9  wanted 9  hosts 2  
+22:40:03 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:33 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:40:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:53 rate 20.1 req/s  replicas 9  wanted 9  hosts 2  
+22:41:03 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:41:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:23 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:41:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:53 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:03 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:47 stopped

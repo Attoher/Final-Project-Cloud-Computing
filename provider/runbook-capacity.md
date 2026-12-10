@@ -1,6 +1,6 @@
 # Runbook: capacity and placement
 
-Owner: Role 5, Capacity and placement. The steps that join or rejoin a laptop (host bundle,
+Owner: Ath Thahir Muhammad Isa Rahmatullah (Role 5, Capacity and placement). The steps that join or rejoin a laptop (host bundle,
 `host init`, `net-up`, `spoke add`) belong to Role 1's part of the runbook; this part is what
 happens to capacity, placement and container hosts around them.
 
@@ -58,7 +58,9 @@ itself refuses a host that still runs a container (`ctr-tenant-a-1 still runs we
 The add-on places containers on the fullest host that still fits, so containers gather on few
 hosts and the others empty out.
 
-The PaaS scaling loop (Part 2) runs `scale-down.sh --apply --keep 1` after it removes replicas.
+The PaaS scaling loop (Part 2, `paas/router/paasrouter.py autoscale`) runs the same procedure
+after it removes replicas: empty `ready` hosts are deleted through the add-on, keeping
+`--keep-hosts` (default 1) warm.
 
 ## Add a laptop
 
@@ -103,8 +105,12 @@ Rehearsed on the practice cluster, by powering a spoke off while a container hos
    --apply`), or let the replicas share the hosts that are left.
 4. **When the laptop comes back.** Its spokes rejoin by themselves (or `./cluster.sh start
    hvNNN`). They still hold the deleted guests as stopped domains, which the hub no longer knows
-   and does not start again. Remove them at once:
-   `provider/capacity/orphans.sh`, then `provider/capacity/orphans.sh --apply`.
+   and does not start again. Remove them as soon as its spokes are `Ready` again
+   (`./cluster.sh hubctl nodes`): `provider/capacity/orphans.sh`, then
+   `provider/capacity/orphans.sh --apply`. Run too early, it checks only the Ready spokes and
+   finds nothing on the returning one (it says which spokes it did not check); this happened in
+   the Part 2 rehearsal 20 s after `start` (`evidence/router/05-laptop-pull.txt`, B6 and B6b).
+   Then `./cluster.sh update spokes` (see "A spoke that was off during an update").
    Skipping this step breaks the next scale-up: the add-on reuses host names (`ctr-<tenant>-N`),
    `spread` sends the new host to the returned laptop (it has the most room), and the spoke
    refuses with `guest ctr-<tenant>-N already exists`.
@@ -113,6 +119,22 @@ Rehearsed on the practice cluster, by powering a spoke off while a container hos
 Measured in the rehearsal: the spoke was `NotReady` 16 s after it went off, and steps 1 and 2 were
 done 40 s after it went off. Recreating the workload (step 3) is Part 2's, and takes about 80 s
 more when it needs a new container host.
+
+## After the hub host restarts
+
+The hub host is never pulled, but it can reboot (a power cut, a Windows update under WSL). Then
+the guests come back `shut off`, the container hosts among them, and nothing starts them again:
+`scale-down.sh` shows the host as `LOST` although its laptop is there
+(`evidence/capacity/08-hub-restart-host-off.txt`).
+
+1. Bring the kit up (`vdc start` on our practice cluster; on the team cluster, Role 1's start
+   steps).
+2. `./cluster.sh hubctl vms`: container hosts in state `shut off`.
+3. Start each as its tenant: `POST /tenant/vms/<host>/start` (or Start in the portal). SSH
+   answers after about 30 s; the containers come back by their Docker restart policy.
+4. Do **not** use the lost-laptop recovery here: it would delete a host whose containers come
+   back by themselves. A host is lost only when its spoke is `NotReady`.
+5. Containers that were left in `error` before the restart stay so: delete them.
 
 ## Evidence
 
@@ -125,9 +147,36 @@ more when it needs a new container host.
 | `evidence/capacity/05-orphans-after-return.txt` | `orphans.sh` finding and removing that orphan |
 | `evidence/capacity/06-runbook-rehearsal.txt` | the whole recovery end to end, and the host name reused on the returned spoke (`scale-down.sh` lines there failed on a lost execute bit; 07 repeats them) |
 | `evidence/capacity/07-lost-detection.txt` | `scale-down.sh` marking the lost host `LOST`, recovery, clean-up |
+| `evidence/capacity/08-hub-restart-host-off.txt` | after a hub host restart the container host is `shut off`; started again through the API |
+| `evidence/router/05-laptop-pull.txt` | Part 2's laptop pull: replicas on the lost host replaced on another spoke, under load |
 
 Taken on the single-laptop practice cluster (WSL), where "a laptop" is one spoke VM powered off.
 To repeat on the team cluster with a real laptop pull.
+
+## A spoke that was off during an update
+
+`./cluster.sh update spokes` copies the lab scripts only into the spokes that run at that moment
+(`logs/update.log`: `No route to host` for the others). A spoke started later keeps the old
+scripts, joins as `Ready`, and the policy places guests on it, but every guest fails there:
+`error: lab-guest add: unknown option --gw` / `creating ... on hv102 failed (address ...
+released)`. Found in the Part 2 laptop pull rehearsal, when the replacement container host went
+to hv102 (`evidence/router/05a-laptop-pull-first-try.txt`).
+
+1. After starting a spoke that was off, and after a laptop rejoins: `./cluster.sh update spokes`.
+2. Check with a small test guest on it:
+   `./cluster.sh hubctl vm add <tenant> test-hvNNN --node hvNNN --mem 256 --image alpine`, then
+   `hubctl vm del test-hvNNN`.
+3. `update` also restarts the cloud API. Check `./cluster.sh cloud status` shows
+   `queue   Redis on state/cloud/redis.sock`. Once it did not: the old Redis removed the socket
+   file of the new one while it shut down, and every job failed with `job queue (Redis) is not
+   reachable`. Fix: `./cluster.sh cloud stop`, then `./cluster.sh cloud start`.
+   A delete asked while Redis was down leaves the VM `deleting` for good, and the tenant's
+   `DELETE` answers `already being deleted`; the host still counts against `--max-hosts`. The
+   provider clears it: `DELETE /provider/vms/<name>` (admin), then the tenant deletes the host in
+   the add-on again.
+4. A container host whose VM failed stays in the add-on as `error` and still counts against
+   `--max-hosts`: delete it (`DELETE /addon/containers/hosts/{name}`; the PaaS does this by itself
+   for empty ones).
 
 ## Before a demo or load test
 
@@ -135,4 +184,5 @@ To repeat on the team cluster with a real laptop pull.
 - `./cluster.sh hubctl place --mem 1024 --tenant <paas tenant> --explain`: a new container host
   fits, and on which laptop.
 - `provider/capacity/orphans.sh`: no orphans.
+- `./cluster.sh update spokes` once every spoke is up (none left with old lab scripts).
 - `scale-down.sh`: no `LOST` or `error` hosts.

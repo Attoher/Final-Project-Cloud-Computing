@@ -1,0 +1,17 @@
+### after a restart of the hub host (WSL restarted): the container host on the hub is off
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   shut off
+container hosts:
+  ctr-tenant-a-1   tenant-a     LOST      512/1024MB   web,proto-1,proto-2,proto-router
+LOST, not answering (its laptop gone?): ctr-tenant-a-1  -> provider/runbook-capacity.md, recover after a laptop is lost
+nothing to delete (keep 0 empty per tenant)
+
+### start it through the API, as the tenant: POST /tenant/vms/ctr-tenant-a-1/start
+{"job":"vm-start-36939412ffa9","status_url":"/tenant/jobs/vm-start-36939412ffa9"}
+SSH answers after about 33 s
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+  proto-1 ctr-tenant-a-1 error unknown
+  proto-2 ctr-tenant-a-1 error unknown
+  proto-router ctr-tenant-a-1 error unknown
+  web ctr-tenant-a-1 running running

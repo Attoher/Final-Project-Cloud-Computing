@@ -1,6 +1,6 @@
 # Placement: scheduler policy and mode
 
-Owner: Role 5, Capacity and placement.
+Owner: Ath Thahir Muhammad Isa Rahmatullah (Role 5, Capacity and placement).
 
 ## Decision
 

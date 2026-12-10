@@ -1,0 +1,329 @@
+21:55:00 autoscale demo: 9..9 replicas, 20 requests/s each, every 10.0 s, csv evidence/router/pull-autoscale.csv
+21:55:00 rate - req/s  replicas 9  wanted 9  hosts 2  
+21:55:10 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+21:55:20 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+21:55:30 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+21:55:45 a replica does not answer (round 1)
+21:55:45 20.0 req/s > 7 x 20: scale up to 9
+21:55:51 replicas: adding demo-10, demo-11
+21:56:03 replica demo-10 failed: job container-create demo-10: ctr-tenant-a-2: ssh: connect to host 10.100.20.11 port 22: Connection timed out
+21:56:03 replica demo-11 failed: job container-create demo-11: ctr-tenant-a-2: ssh: connect to host 10.100.20.11 port 22: Connection timed out
+21:56:15 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:56:15 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  up 7->9
+21:56:20 a replica does not answer (round 2)
+21:56:30 replicas lost: demo-7, demo-9
+21:56:34 container host ctr-tenant-a-2 is lost and now empty: deleting it
+21:56:42 replicas: adding demo-7, demo-9
+21:56:50 replica demo-9 failed: job container-create demo-9: job vm-create-dc493d2b3ff8: error: creating ctr-tenant-a-2 on hv102 failed (address 10.20.1.102 released)
+21:56:50 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:56:54 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:56:54 rate - req/s  replicas 7  wanted -  hosts 1  heal
+21:56:55 rate - req/s  replicas 7  wanted 7  hosts 1  
+21:57:05 20.1 req/s > 7 x 20: scale up to 9
+21:57:06 replicas: adding demo-7, demo-9
+21:57:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:57:12 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:57:15 20.1 req/s > 7 x 20: scale up to 9
+21:57:16 replicas: adding demo-7, demo-9
+21:57:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:57:22 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:57:25 20.1 req/s > 7 x 20: scale up to 9
+21:57:26 replicas: adding demo-7, demo-9
+21:57:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:57:32 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:57:35 20.0 req/s > 7 x 20: scale up to 9
+21:57:36 replicas: adding demo-7, demo-9
+21:57:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:57:42 rate 20.0 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:57:45 20.1 req/s > 7 x 20: scale up to 9
+21:57:46 replicas: adding demo-7, demo-9
+21:57:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:57:52 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:57:55 20.1 req/s > 7 x 20: scale up to 9
+21:57:56 replicas: adding demo-7, demo-9
+21:57:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:57:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:02 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:05 20.1 req/s > 7 x 20: scale up to 9
+21:58:06 replicas: adding demo-7, demo-9
+21:58:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:12 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:15 20.1 req/s > 7 x 20: scale up to 9
+21:58:16 replicas: adding demo-7, demo-9
+21:58:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:22 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:25 20.1 req/s > 7 x 20: scale up to 9
+21:58:26 replicas: adding demo-7, demo-9
+21:58:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:32 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:35 20.1 req/s > 7 x 20: scale up to 9
+21:58:36 replicas: adding demo-7, demo-9
+21:58:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:42 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:45 20.0 req/s > 7 x 20: scale up to 9
+21:58:46 replicas: adding demo-7, demo-9
+21:58:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:58:52 rate 20.0 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:58:55 20.2 req/s > 7 x 20: scale up to 9
+21:58:56 replicas: adding demo-7, demo-9
+21:58:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:58:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:02 rate 20.2 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:05 20.0 req/s > 7 x 20: scale up to 9
+21:59:06 replicas: adding demo-7, demo-9
+21:59:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:12 rate 20.0 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:15 20.1 req/s > 7 x 20: scale up to 9
+21:59:16 replicas: adding demo-7, demo-9
+21:59:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:22 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:25 20.1 req/s > 7 x 20: scale up to 9
+21:59:26 replicas: adding demo-7, demo-9
+21:59:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:32 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:35 20.1 req/s > 7 x 20: scale up to 9
+21:59:36 replicas: adding demo-7, demo-9
+21:59:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:42 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:45 20.1 req/s > 7 x 20: scale up to 9
+21:59:46 replicas: adding demo-7, demo-9
+21:59:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+21:59:52 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+21:59:55 20.1 req/s > 7 x 20: scale up to 9
+21:59:56 replicas: adding demo-7, demo-9
+21:59:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+21:59:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:02 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:05 20.1 req/s > 7 x 20: scale up to 9
+22:00:06 replicas: adding demo-7, demo-9
+22:00:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:12 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:15 20.0 req/s > 7 x 20: scale up to 9
+22:00:16 replicas: adding demo-7, demo-9
+22:00:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:22 rate 20.0 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:25 20.1 req/s > 7 x 20: scale up to 9
+22:00:26 replicas: adding demo-7, demo-9
+22:00:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:32 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:35 20.1 req/s > 7 x 20: scale up to 9
+22:00:36 replicas: adding demo-7, demo-9
+22:00:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:42 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:45 20.1 req/s > 7 x 20: scale up to 9
+22:00:46 replicas: adding demo-7, demo-9
+22:00:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:00:52 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:00:55 20.1 req/s > 7 x 20: scale up to 9
+22:00:56 replicas: adding demo-7, demo-9
+22:00:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:00:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:02 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:05 20.1 req/s > 7 x 20: scale up to 9
+22:01:06 replicas: adding demo-7, demo-9
+22:01:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:12 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:15 20.1 req/s > 7 x 20: scale up to 9
+22:01:16 replicas: adding demo-7, demo-9
+22:01:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:22 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:25 20.1 req/s > 7 x 20: scale up to 9
+22:01:26 replicas: adding demo-7, demo-9
+22:01:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:32 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:35 20.1 req/s > 7 x 20: scale up to 9
+22:01:36 replicas: adding demo-7, demo-9
+22:01:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:42 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:45 20.1 req/s > 7 x 20: scale up to 9
+22:01:46 replicas: adding demo-7, demo-9
+22:01:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:01:52 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:01:55 20.1 req/s > 7 x 20: scale up to 9
+22:01:56 replicas: adding demo-7, demo-9
+22:01:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:01:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:03 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:03 rate 20.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:05 9.4 req/s > 7 x 20: scale up to 9
+22:02:06 replicas: adding demo-7, demo-9
+22:02:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:12 rate 9.4 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:15 0.1 req/s > 7 x 20: scale up to 9
+22:02:16 replicas: adding demo-7, demo-9
+22:02:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:22 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:25 0.1 req/s > 7 x 20: scale up to 9
+22:02:26 replicas: adding demo-7, demo-9
+22:02:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:32 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:35 0.1 req/s > 7 x 20: scale up to 9
+22:02:36 replicas: adding demo-7, demo-9
+22:02:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:43 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:43 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:45 0.1 req/s > 7 x 20: scale up to 9
+22:02:46 replicas: adding demo-7, demo-9
+22:02:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:02:52 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:02:55 0.1 req/s > 7 x 20: scale up to 9
+22:02:56 replicas: adding demo-7, demo-9
+22:02:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:02:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:02 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:05 0.1 req/s > 7 x 20: scale up to 9
+22:03:06 replicas: adding demo-7, demo-9
+22:03:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:12 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:15 0.1 req/s > 7 x 20: scale up to 9
+22:03:16 replicas: adding demo-7, demo-9
+22:03:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:22 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:25 0.1 req/s > 7 x 20: scale up to 9
+22:03:26 replicas: adding demo-7, demo-9
+22:03:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:32 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:35 0.1 req/s > 7 x 20: scale up to 9
+22:03:36 replicas: adding demo-7, demo-9
+22:03:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:42 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:42 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:45 0.1 req/s > 7 x 20: scale up to 9
+22:03:46 replicas: adding demo-7, demo-9
+22:03:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:03:52 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:03:55 0.1 req/s > 7 x 20: scale up to 9
+22:03:56 replicas: adding demo-7, demo-9
+22:03:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:03:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:02 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:05 0.1 req/s > 7 x 20: scale up to 9
+22:04:06 replicas: adding demo-7, demo-9
+22:04:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:12 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:15 0.1 req/s > 7 x 20: scale up to 9
+22:04:16 replicas: adding demo-7, demo-9
+22:04:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:22 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:25 0.1 req/s > 7 x 20: scale up to 9
+22:04:26 replicas: adding demo-7, demo-9
+22:04:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:32 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:35 0.1 req/s > 7 x 20: scale up to 9
+22:04:36 replicas: adding demo-7, demo-9
+22:04:38 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:38 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:43 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:43 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:45 0.1 req/s > 7 x 20: scale up to 9
+22:04:46 replicas: adding demo-7, demo-9
+22:04:48 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:48 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:52 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:04:52 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:04:55 0.1 req/s > 7 x 20: scale up to 9
+22:04:56 replicas: adding demo-7, demo-9
+22:04:58 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:04:58 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:02 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:05:02 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:05:05 0.1 req/s > 7 x 20: scale up to 9
+22:05:06 replicas: adding demo-7, demo-9
+22:05:08 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:08 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:12 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:05:12 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:05:15 0.1 req/s > 7 x 20: scale up to 9
+22:05:16 replicas: adding demo-7, demo-9
+22:05:18 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:18 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:22 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:05:22 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:05:25 0.1 req/s > 7 x 20: scale up to 9
+22:05:26 replicas: adding demo-7, demo-9
+22:05:28 replica demo-9 failed: job container-create demo-9: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:28 replica demo-7 failed: job container-create demo-7: no container host has 64 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+22:05:32 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+22:05:32 rate 0.1 req/s  replicas 7  wanted 9  hosts 1  up 7->9
+22:05:35 0.1 req/s > 7 x 20: scale up to 9
+22:05:35 stopped

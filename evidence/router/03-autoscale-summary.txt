@@ -1,0 +1,35 @@
+=== load: ok / errors per offered rate
+offered 10.0/s: ok 474, errors 0 (0.0%)
+offered 15.0/s: ok 855, errors 0 (0.0%)
+offered 70.0/s: ok 7222, errors 107 (1.5%)
+offered 150.0/s: ok 12106, errors 1266 (9.5%)
+
+=== scaling actions
+13:17:12 0.0 req/s for 2 rounds: scale down to 1
+13:18:25 37.1 req/s > 1 x 20.0: scale up to 2
+13:18:35 70.0 req/s > 2 x 20.0: scale up to 4
+13:19:30 95.5 req/s > 4 x 20.0: scale up to 5
+13:19:40 149.9 req/s > 5 x 20.0: scale up to 8
+13:21:32 a replica does not answer (round 1)
+13:21:40 a replica does not answer (round 2)
+13:21:42 demo: everything answers, nothing to heal
+13:21:53 166.4 req/s > 8 x 20.0: scale up to 9
+13:22:29 router does not answer (round 1)
+13:22:43 router does not answer (round 2)
+13:22:47 demo: everything answers, nothing to heal
+13:23:11 9.9 req/s for 2 rounds: scale down to 8
+13:23:34 4.0 req/s for 2 rounds: scale down to 7
+13:23:38 container host ctr-tenant-a-2 is empty: deleting it
+13:23:57 0.0 req/s for 2 rounds: scale down to 6
+13:24:19 0.0 req/s for 2 rounds: scale down to 5
+13:24:42 0.0 req/s for 2 rounds: scale down to 4
+13:25:02 0.0 req/s for 2 rounds: scale down to 3
+13:25:22 0.0 req/s for 2 rounds: scale down to 2
+13:25:44 0.0 req/s for 2 rounds: scale down to 1
+
+=== final
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+spread   1 replica(s) on 1 host(s): ctr-tenant-a-1 1

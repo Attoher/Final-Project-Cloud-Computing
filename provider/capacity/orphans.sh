@@ -34,5 +34,7 @@ for n in $nodes; do
   done
 done
 [ "$found" = 1 ] || echo "no orphan guests on the Ready spokes"
+notready=$("$K" hubctl nodes | awk 'NR>1 && $4!="Ready" {printf "%s ", $1}')
+[ -n "$notready" ] && echo "not checked (not Ready): $notready- run again once a returning laptop's spokes are Ready"
 [ "$found" = 1 ] && [ "$APPLY" = 0 ] && echo "dry run: add --apply to remove them"
 exit $rc
