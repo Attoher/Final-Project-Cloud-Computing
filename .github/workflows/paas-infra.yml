@@ -1,0 +1,164 @@
+name: paas-infra
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: PaaS infrastructure action
+        type: choice
+        options: [apply, drift, destroy]
+        default: apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paas-infra-${{ vars.VDC_PREFIX }}
+  cancel-in-progress: false
+
+env:
+  VDC_API: ${{ vars.VDC_API }}
+  VDC_CONTAINERS: ${{ vars.VDC_CONTAINERS }}
+  VDC_USER: ${{ secrets.VDC_USER }}
+  VDC_PASS: ${{ secrets.VDC_PASS }}
+  VDC_PREFIX: ${{ vars.VDC_PREFIX }}
+  VDC_SSH_HOST: ${{ vars.VDC_SSH_HOST }}
+  VDC_SSH_DIRECT: ${{ vars.VDC_SSH_DIRECT }}
+
+defaults:
+  run:
+    working-directory: iac-lab
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install manifest dependencies
+        run: |
+          python3 -m pip install -q -r requirements.txt
+          python3 -m compileall -q paas-infra 2>/dev/null || true
+          python3 -m pip install -q ansible-core
+          ansible-galaxy collection install -r ex3-db-web/declarative/requirements.yml
+      - name: Validate YAML and Ansible syntax
+        run: |
+          python3 - <<'PY'
+          import yaml
+          for path in ('paas-infra/tenant.yaml', 'paas-infra/site.yml',
+                       'paas-infra/smoke.yml', 'paas-infra/destroy.yml'):
+              with open(path) as stream:
+                  yaml.safe_load(stream)
+              print(path, 'YAML OK')
+          PY
+          ansible-playbook paas-infra/site.yml --syntax-check
+          ansible-playbook paas-infra/smoke.yml --syntax-check
+          ansible-playbook paas-infra/destroy.yml --syntax-check
+
+  plan:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: check
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify required environment
+        run: |
+          test -n "$VDC_API"
+          test -n "$VDC_USER"
+          test -n "$VDC_PASS"
+      - name: VDC plan
+        run: python3 vdc.py plan -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-plan.txt"
+      - name: Ansible plan
+        run: ansible-playbook paas-infra/site.yml --check --diff | tee "$RUNNER_TEMP/ansible-plan.txt"
+      - name: Upload PaaS plan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paas-infra-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/*.txt
+          if-no-files-found: ignore
+
+  apply:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
+    needs: check
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply tenant state
+        run: python3 vdc.py apply -y -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-apply.txt"
+      - name: Apply PaaS Ansible state
+        run: ansible-playbook paas-infra/site.yml | tee "$RUNNER_TEMP/ansible-apply.txt"
+      - name: Smoke check
+        run: ansible-playbook paas-infra/smoke.yml
+      - name: Verify VDC idempotency
+        run: |
+          python3 vdc.py plan -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-second-plan.txt"
+          if grep -Eiq 'to create|to replace|to recreate|to delete|to start|to stop' "$RUNNER_TEMP/vdc-second-plan.txt"; then
+            echo "::error::VDC plan is not idempotent"
+            exit 1
+          fi
+      - name: Verify Ansible idempotency
+        run: |
+          ansible-playbook paas-infra/site.yml | tee "$RUNNER_TEMP/ansible-second.txt"
+          if grep -Eq 'changed=[1-9]' "$RUNNER_TEMP/ansible-second.txt"; then
+            echo "::error::PaaS Ansible state is not idempotent"
+            exit 1
+          fi
+      - name: Upload PaaS apply evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paas-infra-apply-${{ github.sha }}
+          path: ${{ runner.temp }}/*.txt
+          if-no-files-found: ignore
+
+  drift:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.action == 'drift')
+    needs: check
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: VDC drift
+        run: python3 vdc.py plan -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-drift.txt"
+      - name: Ansible drift
+        run: ansible-playbook paas-infra/site.yml --check --diff | tee "$RUNNER_TEMP/ansible-drift.txt"
+      - name: Fail on drift
+        run: |
+          if grep -Eiq 'to create|to replace|to recreate|to delete|to start|to stop' "$RUNNER_TEMP/vdc-drift.txt"; then
+            echo "::error::VDC drift detected"
+            exit 1
+          fi
+          if grep -Eq 'changed=[1-9]' "$RUNNER_TEMP/ansible-drift.txt"; then
+            echo "::error::Ansible drift detected"
+            exit 1
+          fi
+      - name: Upload PaaS drift evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paas-infra-drift-${{ github.sha }}
+          path: ${{ runner.temp }}/*.txt
+          if-no-files-found: ignore
+
+  destroy:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
+    needs: check
+    runs-on: [self-hosted, vdc]
+    environment: paas-destroy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Destroy PaaS tenant state
+        env:
+          PAAS_DESTROY_APPROVED: yes
+        run: |
+          ansible-playbook paas-infra/destroy.yml
+          python3 vdc.py destroy -y -f paas-infra/tenant.yaml

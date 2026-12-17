@@ -1,3 +1,6 @@
+import contextlib
+import io
+import os
 import urllib.request
 import urllib.parse
 import json
@@ -5,17 +8,30 @@ import getpass
 import argparse
 import time
 import re
+import sys
+
+
+def api_url():
+    return os.environ.get("VDC_API", "http://127.0.0.1:36100").rstrip("/")
+
+
+def containers_url():
+    return os.environ.get("VDC_CONTAINERS", "http://127.0.0.1:8091").rstrip("/")
 
 def login():
-    username = input("Username: ")
-    password = getpass.getpass("Password: ")
+    username = os.environ.get("VDC_USER")
+    password = os.environ.get("VDC_PASS")
+    if not username:
+        username = input("Username: ")
+    if not password:
+        password = getpass.getpass("Password: ")
 
     data = urllib.parse.urlencode({
         "username": username,
         "password": password
     }).encode()
 
-    url = "http://127.0.0.1:36100/auth/token"
+    url = api_url() + "/auth/token"
 
     response = urllib.request.urlopen(url, data=data, timeout=10)
     result = json.loads(response.read().decode())
@@ -23,7 +39,7 @@ def login():
     return result["access_token"]
 
 def list_containers(token):
-    url = "http://127.0.0.1:8091/addon/containers"
+    url = containers_url() + "/addon/containers"
 
     request = urllib.request.Request(url)
     request.add_header("Authorization", "Bearer " + token)
@@ -34,7 +50,7 @@ def list_containers(token):
     return result
 
 def create_container(token, payload):
-    url = "http://127.0.0.1:8091/addon/containers"
+    url = containers_url() + "/addon/containers"
 
     data = json.dumps(payload).encode()
 
@@ -169,7 +185,7 @@ def deploy_container(token, app, image_arg, package_arg, env_arg):
     return create_container(token, payload)
 
 def remove_container(token, name):
-    url = "http://127.0.0.1:8091/addon/containers/" + name
+    url = containers_url() + "/addon/containers/" + name
 
     request = urllib.request.Request(url, method="DELETE")
     request.add_header("Authorization", "Bearer " + token)
@@ -177,8 +193,8 @@ def remove_container(token, name):
     response = urllib.request.urlopen(request, timeout=10)
     return json.loads(response.read().decode())
 
-def delete_container(token):
-    name = input("Nama container: ")
+def delete_container(token, name=None, confirm=True):
+    name = name or input("Nama container: ")
 
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name):
         print("Nama container tidak valid.")
@@ -188,12 +204,13 @@ def delete_container(token):
         print("Nama tersebut tidak diperbolehkan.")
         return None
 
-    confirm = input(f"Yakin menghapus {name}? (y/n): ")
-    if confirm.lower() != "y":
+    confirm_answer = "y" if not confirm else input(f"Yakin menghapus {name}? (y/n): ")
+
+    if confirm_answer.lower() != "y":
         print("Penghapusan dibatalkan")
         return None
     else: 
-        url = "http://127.0.0.1:8091/addon/containers/" + name
+        url = containers_url() + "/addon/containers/" + name
 
     request = urllib.request.Request(url, method="DELETE")
     request.add_header("Authorization", "Bearer " + token)
@@ -203,7 +220,7 @@ def delete_container(token):
     return result
 
 def check_job(token, status_url):
-    url = "http://127.0.0.1:8091" + status_url
+    url = containers_url() + status_url
 
     request = urllib.request.Request(url)
     request.add_header("Authorization", "Bearer " + token)
@@ -226,7 +243,7 @@ def monitor_job(token, status_url):
     return None
 
 def get_resources(token):
-    url = "http://127.0.0.1:8091/addon/containers/hosts"
+    url = containers_url() + "/addon/containers/hosts"
 
     request = urllib.request.Request(url)
     request.add_header("Authorization", "Bearer " + token)
@@ -237,7 +254,7 @@ def get_resources(token):
     return result
 
 def get_history(token):
-    url = "http://127.0.0.1:8091/addon/containers/jobs"
+    url = containers_url() + "/addon/containers/jobs"
 
     request = urllib.request.Request(url)
     request.add_header("Authorization", "Bearer " + token)
@@ -248,7 +265,7 @@ def get_history(token):
     return result
 
 def get_config(token):
-    url = "http://127.0.0.1:8091/addon/containers/config"
+    url = containers_url() + "/addon/containers/config"
 
     request = urllib.request.Request(url)
     request.add_header("Authorization", "Bearer " + token)
@@ -258,8 +275,8 @@ def get_config(token):
 
     return result
 
-def get_logs(token):
-    name = input("Nama container: ")
+def get_logs(token, name=None):
+    name = name or input("Nama container: ")
 
     url = "http://127.0.0.1:8091/addon/containers/" + name + "/logs"
 
@@ -271,14 +288,14 @@ def get_logs(token):
 
     return result
 
-def scale_app(token, app, replicas):
+def scale_app(token, app, replicas, confirm=True):
     if app is None:
         print("Nama aplikasi wajib diisi.")
-        return
+        return False
 
     if replicas is None or replicas < 1:
         print("Jumlah replica minimal 1.")
-        return
+        return False
 
     print("Nama aplikasi:", app)
     print("Target replica:", replicas)
@@ -297,7 +314,7 @@ def scale_app(token, app, replicas):
 
     if not app_containers:
         print("Aplikasi tidak ditemukan.")
-        return
+        return False
 
     current = len(app_containers)
     difference = replicas - current
@@ -341,11 +358,11 @@ def scale_app(token, app, replicas):
 
             if job is None:
                 print("Deployment belum terkonfirmasi.")
-                return
+                return False
 
             if job["error"]:
                 print("Deployment gagal:", job["error"])
-                return
+                return False
 
             print("Replica berhasil dibuat:", payload["name"])
 
@@ -365,15 +382,15 @@ def scale_app(token, app, replicas):
 
         if len(targets) != abs(difference):
             print("Jumlah replica yang dapat dihapus tidak mencukupi.")
-            return
+            return False
 
         for container in targets:
             print("Target penghapusan:", container["name"])
 
-        confirm = input("Lanjutkan scaling down? (y/n): ")
+        confirm_answer = input("Lanjutkan scaling down? (y/n): ") if confirm else "y"
 
-        if confirm.lower() != "y":
-            return
+        if confirm_answer.lower() != "y":
+            return False
 
         for container in targets:
             name = container["name"]
@@ -383,94 +400,107 @@ def scale_app(token, app, replicas):
 
             if job is None:
                 print("Penghapusan belum terkonfirmasi.")
-                return
+                return False
 
             if job["error"]:
                 print("Penghapusan gagal:", job["error"])
-                return
+                return False
 
             print("Replica berhasil dihapus:", name)
     else:
         print("Jumlah replica sudah sesuai")
+    return True
 
-parser = argparse.ArgumentParser()
-parser.add_argument("action", choices=["list","deploy","delete","info","history","logs","scale"])
+def build_parser():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["list", "deploy", "delete", "info", "history", "logs", "scale"])
+    parser.add_argument("app", nargs="?")
+    parser.add_argument("image", nargs="?")
+    parser.add_argument("--package", choices=["small", "medium", "large"])
+    parser.add_argument("--env", action="append")
+    parser.add_argument("--replicas", type=int)
+    parser.add_argument("--yes", action="store_true", help="skip destructive confirmation")
+    parser.add_argument("--json", action="store_true", help="print one JSON result")
+    return parser
 
-parser.add_argument("app", nargs="?")
-parser.add_argument("image", nargs="?")
 
-parser.add_argument("--package", choices=["small", "medium", "large"])
-parser.add_argument("--env", action="append")
-
-parser.add_argument("--replicas", type=int)
-
-args = parser.parse_args()
-
-print(args.action)
-
-try:
-    token = login()
-    print("Login berhasil")
-    if args.action == "list":
-        containers = list_containers(token)
-
-        for container in containers:
-            print("Nama:", container["name"])
-            print("Image:", container["image"])
-            print("Status:", container["status"])
-            print("--------------------")
-    elif args.action == "deploy":
-        result = deploy_container(token, args.app, args.image, args.package, args.env)
-
-        if result is not None:
-            job = monitor_job(token, result["status_url"])
-
-            if job is None:
-                print("Deployment belum terkonfirmasi")
-            elif job["error"]:
-                print("Deployment gagal:", job["error"])
-            elif job["state"] == "finished":
-                print("Deployment berhasil")
-    elif args.action == "delete":
-        result = delete_container(token)
-        if result is not None:
-            job = monitor_job(token, result["status_url"])
-
-            if job is None:
-               print("Penghapusan belum terkonfirmasi")
-            elif job["error"]:
-                print("Penghapusan gagal:", job["error"])
-            elif job["state"] == "finished":
-                print("Penghapusan berhasil")   
-    elif args.action == "info":
-        print("\n=== HOST RESOURCES ===")
-        resources = get_resources(token)
-        print(json.dumps(resources, indent=4))
-
-        print("\n=== CAAS CONFIGURATION ===")
-        config = get_config(token)
-        print(json.dumps(config, indent=4))
-    elif args.action == "history":
-            history = get_history(token)
-            print(json.dumps(history, indent=4))
-    elif args.action == "logs":
-        logs = get_logs(token)
-        print(logs["logs"])
-    elif args.action == "scale":
-        scale_app(token, args.app, args.replicas)
-
-except urllib.error.HTTPError as e:
-    print("HTTP Error:", e.code)
-
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    token = None
     try:
-        error = json.loads(e.read().decode())
-        print("Detail:", error.get("detail", error))
+        token = login()
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            if args.action == "list":
+                result = list_containers(token)
+            elif args.action == "deploy":
+                if args.json and (not args.app or not args.image):
+                    raise ValueError("app name and image are required")
+                result = deploy_container(token, args.app, args.image, args.package, args.env)
+                if result is None:
+                    raise RuntimeError("Deployment tidak dapat dibuat")
+                if result is not None:
+                    job = monitor_job(token, result["status_url"])
+                    if job is None:
+                        raise TimeoutError("Deployment belum terkonfirmasi")
+                    if job.get("error"):
+                        raise RuntimeError(f"Deployment gagal: {job['error']}")
+                    result = {"create": result, "job": job}
+            elif args.action == "delete":
+                if not args.app:
+                    raise ValueError("app/container name is required")
+                result = delete_container(token, args.app, confirm=not (args.yes or args.json))
+                if result is not None:
+                    job = monitor_job(token, result["status_url"])
+                    if job is None:
+                        raise TimeoutError("Penghapusan belum terkonfirmasi")
+                    if job.get("error"):
+                        raise RuntimeError(f"Penghapusan gagal: {job['error']}")
+                    result = {"delete": result, "job": job}
+            elif args.action == "info":
+                result = {"hosts": get_resources(token), "config": get_config(token)}
+            elif args.action == "history":
+                result = get_history(token)
+            elif args.action == "logs":
+                if not args.app:
+                    raise ValueError("app/container name is required")
+                result = get_logs(token, args.app)
+            elif args.action == "scale":
+                if not args.app or args.replicas is None:
+                    raise ValueError("app name and --replicas are required")
+                if not scale_app(token, args.app, args.replicas, confirm=not (args.yes or args.json)):
+                    raise RuntimeError("Scale gagal")
+                result = {"app": args.app, "replicas": args.replicas}
 
-    except json.JSONDecodeError:
-        print("Detail error tidak tersedia.")
+        if args.json:
+            print(json.dumps(result))
+        else:
+            print(captured.getvalue(), end="")
+            if args.action == "list":
+                for container in result:
+                    print("Nama:", container["name"])
+                    print("Image:", container["image"])
+                    print("Status:", container["status"])
+                    print("--------------------")
+            else:
+                print(json.dumps(result, indent=2))
+        return 0
 
-except urllib.error.URLError:
-    print("Gagal terhubung ke server")
+    except urllib.error.HTTPError as e:
+        detail = e.reason
+        try:
+            detail = json.loads(e.read().decode()).get("detail", detail)
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        print(json.dumps({"error": f"HTTP Error: {e.code}", "detail": detail}) if args.json
+              else f"HTTP Error: {e.code}\nDetail: {detail}", file=sys.stderr)
+        return e.code
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, RuntimeError) as e:
+        message = str(getattr(e, "reason", e))
+        print(json.dumps({"error": message}) if args.json else f"Gagal terhubung ke server: {message}",
+              file=sys.stderr)
+        return 1
 
-except TimeoutError:
-    print("Server terlalu lama merespons")
+
+if __name__ == "__main__":
+    raise SystemExit(main())

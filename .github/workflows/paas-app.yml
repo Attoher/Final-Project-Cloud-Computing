@@ -1,0 +1,94 @@
+name: paas-app
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        run: |
+          python3 -m compileall -q paas
+          python3 -m unittest paas/test_paas.py
+          python3 -m unittest paas/router/test_paasrouter.py
+          python3 -m unittest paas/test_cli_adapter.py
+          python3 -m unittest iac-lab/paas-infra/test_paas_infra.py
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      previous_image: ${{ steps.image.outputs.previous_image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require application Dockerfile
+        id: dockerfile
+        run: |
+          if test -f Dockerfile; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Dockerfile in this repository; deployment build is a skeleton."
+          fi
+      - name: Compute commit-SHA image
+        id: image
+        if: steps.dockerfile.outputs.available == 'true'
+        run: |
+          echo "image=${REGISTRY}/${IMAGE_NAME,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          previous_sha=$(git rev-parse HEAD^ 2>/dev/null || true)
+          if [ -n "$previous_sha" ]; then
+            echo "previous_image=${REGISTRY}/${IMAGE_NAME,,}:${previous_sha}" >> "$GITHUB_OUTPUT"
+          else
+            echo "previous_image=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request' && steps.dockerfile.outputs.available == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        if: github.event_name != 'pull_request' && steps.dockerfile.outputs.available == 'true'
+        run: |
+          test -f Dockerfile
+          docker build -t "${{ steps.image.outputs.image }}" .
+          docker push "${{ steps.image.outputs.image }}"
+
+  staging:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.image != ''
+    runs-on: [self-hosted, vdc]
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Final PaaS CLI contract not yet connected
+        env:
+          PAAS_IMAGE: ${{ needs.build.outputs.image }}
+          PAAS_PREVIOUS_IMAGE: ${{ needs.build.outputs.previous_image }}
+        run: |
+          echo "::notice::Staging deploy awaits the confirmed Rahman CLI contract."
+          test -n "${{ needs.build.outputs.image }}"
+
+  production:
+    needs: staging
+    runs-on: [self-hosted, vdc]
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Final PaaS CLI contract not yet connected
+        run: |
+          echo "::notice::Production deploy, rollback, and smoke test await the confirmed Rahman CLI contract."

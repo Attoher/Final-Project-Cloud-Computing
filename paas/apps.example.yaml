@@ -1,0 +1,9 @@
+# Configure names and registries here. Rahman CLI syntax is not assumed.
+staging:
+  app_name: staging-app
+  registry: ghcr.io
+  image_variable: PAAS_IMAGE
+production:
+  app_name: production-app
+  registry: ghcr.io
+  image_variable: PAAS_IMAGE

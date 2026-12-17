@@ -1,0 +1,5 @@
+# PaaS tenant desired state for the existing vdc.py declarative tool.
+# The container hosts themselves are provisioned by the CaaS add-on.
+keys:
+  - ~/.ssh/id_ed25519.pub
+vms: []

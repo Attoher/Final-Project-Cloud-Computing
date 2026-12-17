@@ -1,0 +1,47 @@
+- name: PaaS control-plane health
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require PaaS environment
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'VDC_API') | length > 0
+          - lookup('env', 'VDC_USER') | length > 0
+          - lookup('env', 'VDC_PASS') | length > 0
+      no_log: true
+
+    - name: Login and obtain bearer token
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}/auth/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          username: "{{ lookup('env', 'VDC_USER') }}"
+          password: "{{ lookup('env', 'VDC_PASS') }}"
+        status_code: 200
+      register: login
+      changed_when: false
+      no_log: true
+
+    - name: Read CaaS hosts
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'VDC_CONTAINERS') | regex_replace('/$', '') }}/addon/containers/hosts"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: hosts
+      changed_when: false
+
+    - name: Read CaaS containers
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'VDC_CONTAINERS') | regex_replace('/$', '') }}/addon/containers"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: containers
+      changed_when: false
+
+    - name: PaaS control plane is reachable
+      ansible.builtin.debug:
+        msg: "CaaS reachable: {{ hosts.json | length }} host(s), {{ containers.json | length }} container(s)"

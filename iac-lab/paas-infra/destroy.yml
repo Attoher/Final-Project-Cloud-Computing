@@ -1,0 +1,10 @@
+- name: PaaS infrastructure destroy guard
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Destructive PaaS destroy requires explicit approval
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'PAAS_DESTROY_APPROVED') == 'yes'
+        fail_msg: "Set PAAS_DESTROY_APPROVED=yes to destroy PaaS-managed tenant state"
