@@ -33,8 +33,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: saas/requirements.txt
 
       - name: Install dependencies
         run: pip install --no-cache-dir -r saas/requirements.txt
