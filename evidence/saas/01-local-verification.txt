@@ -1,0 +1,13 @@
+# Ruff & Pytest verification (2026-12-17T14:15:44+07:00)
+All checks passed!
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.3.5, pluggy-1.7.0 -- /home/kurob/Final-Project-Cloud-Computing/saas/.venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/kurob/Final-Project-Cloud-Computing
+collecting ... collected 3 items
+
+saas/tests/test_app.py::test_health_and_homepage PASSED                  [ 33%]
+saas/tests/test_app.py::test_multi_tenant_isolation PASSED               [ 66%]
+saas/tests/test_app.py::test_web_flow_and_metrics PASSED                 [100%]
+
+============================== 3 passed in 0.37s ===============================
