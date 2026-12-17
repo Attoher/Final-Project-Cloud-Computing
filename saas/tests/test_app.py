@@ -13,7 +13,7 @@ def client(tmp_path, monkeypatch):
 
 def test_health_and_homepage(client):
     health = client.get("/health")
-    assert health.status_code == 500
+    assert health.status_code == 200
     assert health.get_json()["status"] == "ok"
 
     home = client.get("/")
