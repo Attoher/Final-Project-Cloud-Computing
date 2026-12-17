@@ -1,0 +1,15 @@
+# hubctl port list
+PORT   PROTO TENANT           TARGET           ADDRESS          TO
+47000  tcp   tenant-a         ctr-tenant-a-1   10.100.20.10     20001
+
+# verify target backend 10.100.20.10:20001
+HTTP/1.1 200 OK
+Server: nginx/1.31.11
+Date: Thu, 17 Dec 2026 03:53:52 GMT
+Content-Type: text/html
+Content-Length: 896
+Last-Modified: Wed, 02 Dec 2026 18:21:47 GMT
+Connection: keep-alive
+ETag: "6b1061bb-380"
+Accept-Ranges: bytes
+
