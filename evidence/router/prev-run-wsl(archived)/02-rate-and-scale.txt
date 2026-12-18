@@ -1,0 +1,35 @@
+### rate, idle
+demo: 0.0 requests/s over 5.0 s
+
+### rate while ab sends 3000 requests, 20 at a time
+demo: 499.3 requests/s over 6.0 s
+Failed requests:        0
+Requests per second:    612.82 [#/sec] (mean)
+
+### scale to 4: the router takes the new ones
+13:16:12 replicas: adding demo-3, demo-4
+13:16:16 router demo-router: 4 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20005 10.100.20.10:20004
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+replica  demo-2           ctr-tenant-a-1   ok  10.100.20.10:20002
+replica  demo-3           ctr-tenant-a-1   ok  10.100.20.10:20005
+replica  demo-4           ctr-tenant-a-1   ok  10.100.20.10:20004
+spread   4 replica(s) on 1 host(s): ctr-tenant-a-1 4
+      3 X-Upstream: 10.100.20.10:20001
+      2 X-Upstream: 10.100.20.10:20002
+      1 X-Upstream: 10.100.20.10:20004
+      2 X-Upstream: 10.100.20.10:20005
+
+### scale to 2, with requests running: none may fail
+13:16:20 replicas: removing demo-3, demo-4 (router first, so no new request goes to them)
+13:16:22 router demo-router: 2 upstream(s) 10.100.20.10:20001 10.100.20.10:20002
+Complete requests:      4849
+Failed requests:        0
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+replica  demo-2           ctr-tenant-a-1   ok  10.100.20.10:20002
+spread   2 replica(s) on 1 host(s): ctr-tenant-a-1 2

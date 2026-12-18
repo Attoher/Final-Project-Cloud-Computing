@@ -1,0 +1,31 @@
+### sched list (after)
+mode      active   (cluster.conf SCHED_MODE: off | shadow | active)
+default   spread   (SCHED_DEFAULT; 'builtin' = most free RAM)
+timeout   5s
+plug-ins in /etc/lab/scheduler.d:
+  firstfit     /etc/lab/scheduler.d/firstfit.sh
+  spread       /etc/lab/scheduler.d/spread.sh
+
+### place --explain, 1024 MB, tenant-a (active)
+POLICY spread
+MODE active
+BUILTIN hv101
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hv101
+RANK hv101 58.4 mem=22 cpu=50 steal=85 psi=90 spread=66
+SKIP hub kit: booked_ram_441<1024
+SKIP hv102 kit: not_ready_seen_2771680s_ago
+SKIP hv103 kit: not_ready_seen_2771680s_ago
+PLACE hv101 plugin
+
+### place --explain, 512 MB, tenant-a (active)
+POLICY spread
+MODE active
+BUILTIN hv101
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hv101
+RANK hv101 66.1 mem=48 cpu=50 steal=85 psi=90 spread=66
+SKIP hub kit: booked_ram_441<512
+SKIP hv102 kit: not_ready_seen_2771680s_ago
+SKIP hv103 kit: not_ready_seen_2771680s_ago
+PLACE hv101 plugin

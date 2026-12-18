@@ -1,0 +1,71 @@
+
+### 13:59:37 setup: container 'big' (600 MB) needs a second container host
+  job ended: finished
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.199.20.11     1024   running
+big runs on ctr-tenant-a-2, on spoke hv101
+
+### 14:01:08 the laptop is pulled (hv101 off)
+  hv101  stopped
+
+### 14:01:12 step 1, notice: the hub marks the spoke NotReady; scale-down.sh shows the host LOST
+NotReady after 19 s
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     LOST      168/1024MB   big
+LOST, not answering (its laptop gone?): ctr-tenant-a-2  -> provider/runbook-capacity.md, recover after a laptop is lost
+nothing to delete (keep 0 empty per tenant)
+what the tenant still sees (container, host, recorded status, live state):
+   big ctr-tenant-a-2 running unknown
+   web ctr-tenant-a-1 running running
+could a new container host go somewhere? (1024 MB)
+POLICY spread
+MODE active
+BUILTIN hv102
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hv102
+RANK hv102 56.7 mem=22 cpu=50 steal=85 psi=90 spread=50
+SKIP hub kit: booked_ram_441<1024
+SKIP hv101 kit: not_ready_seen_46s_ago
+PLACE hv102 plugin
+
+### 14:01:44 step 2, recover: delete what ran on the lost host, then the host (API, as the tenant)
+  job ended: finished
+  job ended: finished
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+nothing to delete (keep 0 empty per tenant)
+capacity recovered after 48 s (the workload itself is recreated by its owner: PaaS / IaC)
+
+### 14:02:00 step 3, the laptop comes back: rejoin, wait until Ready, remove the orphans
+(if the kit was updated while it was off: ./cluster.sh update spokes, see the runbook)
+  hv101    hv101    ok       0:04
+hv101 Ready again
+tunnel offload off on hub
+tunnel offload off on hv101
+tunnel offload off on hv102
+  hv101  ctr-tenant-a-2  orphan (on the spoke, unknown to the hub)
+dry run: add --apply to remove them
+  hv101  ctr-tenant-a-2  removed
+
+### 14:02:08 step 4, check: the same host name can be used again on that spoke
+  job ended: finished
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.199.20.11     1024   running
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+nothing to delete (keep 0 empty per tenant)
+
+### 14:03:23 clean up: back to one host
+  job ended: finished
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
+empty, to delete: ctr-tenant-a-2
+  ctr-tenant-a-2  deleting (/addon/containers/jobs/host-delete-a2298ed91f80)
+  ctr-tenant-a-2  finished
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running

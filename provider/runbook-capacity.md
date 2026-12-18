@@ -13,7 +13,7 @@ root.
 |---|---|
 | `provider/capacity/scale-down.sh` | lists a tenant's container hosts; deletes the empty ones (`--apply`), keeps `--keep N` warm; flags hosts that don't answer as `LOST` |
 | `provider/capacity/orphans.sh` | finds guests a spoke still holds but the hub forgot, and removes them (`--apply`) |
-| `provider/capacity/rehearse-lost-laptop.sh [SPOKE]` | rehearses "Recover after a laptop is lost" end to end on one spoke and writes the evidence; run it before the demo |
+| `provider/tests/capacity/04-lost-laptop.sh [SPOKE]` | rehearses "Recover after a laptop is lost" end to end on one spoke and writes the evidence; run it before the demo |
 
 ## Settings we chose
 
@@ -40,7 +40,7 @@ Three limits stop a tenant from getting more container hosts, whichever comes fi
 
 Nothing to do by hand. When a container fits on none of the tenant's hosts, the add-on creates a
 host (a `medium` VM of the tenant), the hub places it with `spread`, Docker is installed, and the
-container starts on it. Measured on the practice cluster: about 80 s from the request to the
+container starts on it. Measured on the practice cluster: 70 s (Ubuntu) to 80 s (WSL) from the request to the
 running container. A host can also be added ahead of time (Container hosts → Add a host, or
 `POST /addon/containers/hosts`), for example before the load test.
 
@@ -52,7 +52,7 @@ Check where it went: `./cluster.sh hubctl vms`, and why: `./cluster.sh hubctl vm
    `VDC_USER=<tenant user> VDC_PASS=... provider/capacity/scale-down.sh`
 2. Delete: the same with `--apply`. Each host is deleted through the add-on
    (`DELETE /addon/containers/hosts/{name}`), which deletes its VM, so its VM-hours stop.
-3. To keep one warm host for the next scale-up (no 80 s wait): `--keep 1`.
+3. To keep one warm host for the next scale-up (no wait of over a minute): `--keep 1`.
 
 Safe by construction: a host is only deleted when it is `ready` and runs nothing, and the add-on
 itself refuses a host that still runs a container (`ctr-tenant-a-1 still runs web`, HTTP 409).
@@ -89,7 +89,7 @@ most room. Do steps 2 and 3 quickly, or stop its spokes first if what runs there
 ## Recover after a laptop is lost (the laptop pull)
 
 Rehearsed on the practice cluster, by powering a spoke off while a container host ran on it
-(`evidence/capacity/04-lost-spoke.txt`, `06-runbook-rehearsal.txt`).
+(`evidence/capacity/04-lost-laptop.txt`).
 
 1. **Notice.** 15 to 30 s after the laptop goes, `./cluster.sh hubctl nodes` shows its spokes
    `NotReady`, and the policy skips them (`SKIP hv101 kit: not_ready_seen_...`). The add-on still
@@ -107,22 +107,23 @@ Rehearsed on the practice cluster, by powering a spoke off while a container hos
 4. **When the laptop comes back.** Its spokes rejoin by themselves (or `./cluster.sh start
    hvNNN`). They still hold the deleted guests as stopped domains, which the hub no longer knows
    and does not start again. Remove them as soon as its spokes are `Ready` again
-   (`./cluster.sh hubctl nodes`): `provider/capacity/orphans.sh`, then
+   (`./cluster.sh hubctl nodes`), also when the guest was already recreated under the same name on
+   another spoke: `provider/capacity/orphans.sh`, then
    `provider/capacity/orphans.sh --apply`. Run too early, it checks only the Ready spokes and
    finds nothing on the returning one (it says which spokes it did not check); this happened in
-   the Part 2 rehearsal 20 s after `start` (`evidence/router/05-laptop-pull.txt`, B6 and B6b).
+   the Part 2 rehearsal 20 s after `start` (`evidence/router/prev-run-wsl(archived)/05-laptop-pull.txt`, B6 and B6b).
    Then `./cluster.sh update spokes` (see "A spoke that was off during an update").
    Right after the spoke is `Ready`, a new container host on it may fail to pull its image
    (`Run 'docker run --help'`); half a minute later the same request works. Retry it, or wait
    30 s before you put new containers there. Seen once in a rehearsal run on 2026-12-18;
-   `rehearse-lost-laptop.sh` retries once by itself.
+   `04-lost-laptop.sh` retries once by itself.
    Skipping this step breaks the next scale-up: the add-on reuses host names (`ctr-<tenant>-N`),
    `spread` sends the new host to the returned laptop (it has the most room), and the spoke
    refuses with `guest ctr-<tenant>-N already exists`.
 5. Team log line, with the times.
 
-Measured in the rehearsal: the spoke was `NotReady` 16 s after it went off, and steps 1 and 2 were
-done 40 s after it went off. Recreating the workload (step 3) is Part 2's, and takes about 80 s
+Measured in the rehearsal: the spoke was `NotReady` 19 s after it went off, and steps 1 and 2 were
+done 48 s after it went off. Recreating the workload (step 3) is Part 2's, and takes about a minute
 more when it needs a new container host.
 
 ## After the hub host restarts
@@ -130,7 +131,7 @@ more when it needs a new container host.
 The hub host is never pulled, but it can reboot (a power cut, a Windows update under WSL). Then
 the guests come back `shut off`, the container hosts among them, and nothing starts them again:
 `scale-down.sh` shows the host as `LOST` although its laptop is there
-(`evidence/capacity/08-hub-restart-host-off.txt`).
+(`evidence/capacity/05-hub-restart.txt`).
 
 1. Bring the kit up (`vdc start` on our practice cluster; on the team cluster, Role 1's start
    steps).
@@ -143,19 +144,24 @@ the guests come back `shut off`, the container hosts among them, and nothing sta
 
 ## Evidence
 
-| File | Shows |
-|---|---|
-| `evidence/capacity/01-scale-up-second-host.txt` | a container that fits no host makes a second one, placed by `spread` (`by=plugin`) |
-| `evidence/capacity/02-limit-max-hosts.txt` | the third host refused by `--max-hosts` |
-| `evidence/capacity/03-scale-down.txt` | `scale-down.sh`: dry run, `--keep 1`, the add-on refusing a busy host, `--apply` |
-| `evidence/capacity/04-lost-spoke.txt` | a spoke lost with a host on it: what the hub and the add-on show, recovery, and the orphan it leaves |
-| `evidence/capacity/05-orphans-after-return.txt` | `orphans.sh` finding and removing that orphan |
-| `evidence/capacity/06-runbook-rehearsal.txt` | the whole recovery end to end with `rehearse-lost-laptop.sh`: NotReady, `LOST`, capacity back, orphan removed, the host name reused on the returned spoke |
-| `evidence/capacity/07-lost-detection.txt` | an earlier run of the detection part: `scale-down.sh` marking the lost host `LOST`, recovery, clean-up |
-| `evidence/capacity/08-hub-restart-host-off.txt` | after a hub host restart the container host is `shut off`; started again through the API |
-| `evidence/router/05-laptop-pull.txt` | Part 2's laptop pull: replicas on the lost host replaced on another spoke, under load |
+Every file is written by the script of the same name; run it again to renew the file, for example
+`sudo provider/tests/capacity/01-scale-up-second-host.sh`. The first run asks for the tenant user's
+password and keeps it in `provider/state/` (root only, not in git). Each script makes what it
+needs and ends with `OK` or `FAILED`.
 
-Taken on the single-laptop practice cluster (WSL), where "a laptop" is one spoke VM powered off.
+| Script (`provider/tests/capacity/`) | Evidence (`evidence/capacity/`) | Shows |
+|---|---|---|
+| `01-scale-up-second-host.sh` | `01-scale-up-second-host.txt` | a container that fits no host makes a second one, placed by `spread` (`by=plugin`) |
+| `02-limit-max-hosts.sh` | `02-limit-max-hosts.txt` | the third host refused by `--max-hosts` |
+| `03-scale-down.sh` | `03-scale-down.txt` | `scale-down.sh`: dry run, `--keep 1`, the add-on refusing a busy host, `--apply` |
+| `04-lost-laptop.sh` | `04-lost-laptop.txt` | the whole recovery: NotReady, `LOST`, capacity back, orphan removed, the host name reused on the returned spoke |
+| `05-hub-restart.sh` (right after a reboot) | `05-hub-restart.txt` | the container host is `shut off`; started again through the API |
+
+The placement evidence is listed in `placement.md`, Part 2's laptop pull in
+`paas/router/README.md`. The runs on the WSL practice cluster are in
+`evidence/capacity/prev-run-wsl(archived)/`.
+
+Taken on the single-laptop practice cluster (Ubuntu 26.04), where "a laptop" is one spoke VM powered off.
 To repeat on the team cluster with a real laptop pull.
 
 ## A spoke that was off during an update
@@ -165,7 +171,7 @@ To repeat on the team cluster with a real laptop pull.
 scripts, joins as `Ready`, and the policy places guests on it, but every guest fails there:
 `error: lab-guest add: unknown option --gw` / `creating ... on hv102 failed (address ...
 released)`. Found in the Part 2 laptop pull rehearsal, when the replacement container host went
-to hv102 (`evidence/router/05a-laptop-pull-first-try.txt`).
+to hv102 (`evidence/router/prev-run-wsl(archived)/archive/05a-laptop-pull-first-try.txt`).
 
 1. After starting a spoke that was off, and after a laptop rejoins: `./cluster.sh update spokes`.
 2. Check with a small test guest on it:
@@ -191,3 +197,15 @@ to hv102 (`evidence/router/05a-laptop-pull-first-try.txt`).
 - `provider/capacity/orphans.sh`: no orphans.
 - `./cluster.sh update spokes` once every spoke is up (none left with old lab scripts).
 - `scale-down.sh`: no `LOST` or `error` hosts.
+
+## Guests on a spoke ping, but downloads stand still
+
+Found on 2026-12-18 on Ubuntu 26.04 (QEMU 10.2.1, kernel 7.0): a container host on hv101 hung at
+"installing vdc-host and Docker" for 12 minutes, while the one on the hub took 38 s. `ping` worked,
+a download in the guest got 0 KB/s. With UDP tunnel segmentation offload off on the hub's underlay
+NIC, the same transfer ran at 12 MB/s and the host finished.
+
+1. Fix: `sudo provider/fix-tunnel-offload.sh` (hub and every Ready spoke; the kit is not changed).
+   Only the hub's side was shown to matter; the spokes get it as a precaution.
+2. A restarted VM loses the setting. `vdc.sh start` and the test scripts run the fix; after
+   `./cluster.sh start hvNNN` by hand, or when a laptop joins or comes back, run it again.

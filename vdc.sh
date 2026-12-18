@@ -70,6 +70,7 @@ do_start() {
   ./cluster.sh up || { echo "the hub did not come up: see above"; exit 1; }
   local s
   for s in $SPOKES; do ./cluster.sh start "$s" || true; done
+  "$ROOT/provider/fix-tunnel-offload.sh" || true    # else guests on spokes may have no working downloads
   echo "== cloud API"
   ./cluster.sh cloud start
   wait_url "$API/docs" 30 || echo "  warning: the cloud API does not answer yet (./cluster.sh cloud logs api)"

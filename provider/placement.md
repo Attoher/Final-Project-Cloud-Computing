@@ -53,12 +53,14 @@ across the cluster would be enough.
 
 ## Evidence
 
-| File | Shows |
-|---|---|
-| `evidence/placement/01-simulator-spread-vs-firstfit-vs-binpack.txt` | the comparison above, four node sets |
-| `evidence/placement/02-shadow-before.txt` | mode `shadow`: the policy's choice logged, the built-in rule placing (`by=builtin`) |
-| `evidence/placement/03-simulator-trace-basic.txt` | every decision of `spread` and `firstfit`, with the refusals |
-| `evidence/placement/04-active-after.txt` | mode `active`: `PLACE ... plugin` |
+Every file is written by the script of the same name (run as root on the hub host).
 
-Measured on the single-laptop practice cluster (WSL). To repeat on the team cluster, where the
+| Script (`provider/tests/placement/`) | Evidence (`evidence/placement/`) | Shows |
+|---|---|---|
+| `01-simulator-spread-vs-firstfit-vs-binpack.sh` | `01-simulator-spread-vs-firstfit-vs-binpack.txt` | the comparison above, four node sets |
+| `02-shadow-before.sh` | `02-shadow-before.txt` | mode `shadow`: the policy's choice logged, the built-in rule placing (`by=builtin`) |
+| `03-simulator-trace-basic.sh` | `03-simulator-trace-basic.txt` | every decision of `spread` and `firstfit`, with the refusals |
+| `04-active-after.sh` | `04-active-after.txt` | mode `active`: the policy places (`by=plugin`) |
+
+Measured on the single-laptop practice cluster (Ubuntu 26.04). To repeat on the team cluster, where the
 spread over laptops can be seen.

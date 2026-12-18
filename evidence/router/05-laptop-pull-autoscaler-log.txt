@@ -1,0 +1,15 @@
+14:45:10 autoscale demo: 9..9 replicas, 20 requests/s each, every 10.0 s, csv evidence/router/05-laptop-pull-autoscale.csv
+14:45:10 rate - req/s  replicas 9  wanted 9  hosts 2  
+14:45:20 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+14:45:30 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+14:45:40 a replica does not answer (round 1)
+14:45:40 20.0 req/s wants 9, but waiting for the heal first
+14:45:40 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+14:45:55 a replica does not answer (round 2)
+14:46:09 replicas lost: demo-7, demo-9
+14:46:21 container host ctr-tenant-a-2 is lost and now empty: deleting it
+14:46:29 replicas: adding demo-7, demo-9
+14:47:27 router demo-router: 9 upstream(s) 10.199.20.10:20000 10.199.20.10:20001 10.199.20.10:20004 10.199.20.10:20005 10.199.20.10:20006 10.199.20.10:20007 10.199.20.11:20000 10.199.20.10:20003 10.199.20.11:20001
+14:47:27 rate - req/s  replicas 9  wanted -  hosts 2  heal
+14:47:28 rate - req/s  replicas 9  wanted 9  hosts 2  
+14:47:32 stopped

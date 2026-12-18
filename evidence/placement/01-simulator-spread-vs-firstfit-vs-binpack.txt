@@ -23,9 +23,9 @@
 
 == comparison
   PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
-  ./spread.sh           6          3      13.9%      2.5%           4
-  ./firstfit.sh         8          4      10.7%      3.5%           3
-  ./binpack.py          8          4      10.7%      3.5%          18
+  ./spread.sh           6          3      13.9%      2.5%           2
+  ./firstfit.sh         8          4      10.7%      3.5%           2
+  ./binpack.py          8          4      10.7%      3.5%          10
   RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
 
 ### nodes=examples/full.txt requests=examples/requests.txt
@@ -50,9 +50,9 @@
 
 == comparison
   PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
-  ./spread.sh           5          2      37.2%      6.0%           3
+  ./spread.sh           5          2      37.2%      6.0%           2
   ./firstfit.sh         9          3       3.2%      6.2%           2
-  ./binpack.py          5          2      37.2%      6.0%          15
+  ./binpack.py          5          2      37.2%      6.0%          10
   RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
 
 ### nodes=examples/noisy.txt requests=examples/requests.txt
@@ -79,7 +79,7 @@
   PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
   ./spread.sh           5          2      38.3%     42.0%           2
   ./firstfit.sh         8          3       0.4%     43.9%           2
-  ./binpack.py          5          2      38.3%     42.0%          15
+  ./binpack.py          5          2      38.3%     42.0%          11
   RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
 
 ### nodes=examples/newnode.txt requests=examples/requests.txt
@@ -103,6 +103,6 @@
   PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
   ./spread.sh           5          2       6.6%      3.5%           2
   ./firstfit.sh         5          2       6.6%      3.5%           2
-  ./binpack.py          5          2       6.6%      3.5%          15
+  ./binpack.py          5          2       6.6%      3.5%          11
   RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)
 
