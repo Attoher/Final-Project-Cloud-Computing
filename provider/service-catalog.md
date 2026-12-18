@@ -32,8 +32,11 @@ This catalog defines the services, machine sizes (*flavors*), prices, images, an
 | **Allocated disk** | GB-month | `$0.10` | Configured in `vdc_meter.py` (`metrics.json`); charged on each VM's flavor disk, including while stopped. |
 | **Public tunnels** | tunnel-hour | `$0.01` | Configured in `vdc_meter.py` (`metrics.json`); charged for each open Cloudflare quick tunnel attached to a VM. |
 | **Internet access** | tenant-hour | `$0.002` | Configured in `vdc_meter.py` (`metrics.json`); charged while tenant internet access is enabled (required so container hosts can pull registry images). |
+| **Container vCPU** | vCPU-hour | `$0.01` | Configured in `vdc_meter.py` (`metrics.json`, metric `container-vcpu`); charged for the `--cpus` reserved by each running container (`vdc-containers/examples/containers.py`), on top of the host VM's hours. |
 
-*(The **VM compute** table appears immediately under **Billing → Pricing**. Additional metered charges—disk, tunnels, internet, and container vCPU-hours—appear once Role 4's `vdc_meter.py` loop is enabled.)*
+**Measured but not charged** (price `$0`, shown on invoices for transparency): `vm-hours` (a second, independent count of VM-hours, to cross-check the kit meter), `container-hours` (running containers), and `node-hours` (VM-hours per laptop, for the contribution ledger). Every API request is also kept in the audit log, readable by the read-only `auditor` account (portal **Audit**, or `/audit/events`).
+
+*(The **VM compute** table appears under **Billing → Pricing**. The additional charges (disk, tunnels, internet, container vCPU-hours) are metered by `vdc_meter.py`, which `vdc.sh start` runs as the `vdc-meter` service; see `provider/runbook-billing.md`.)*
 
 ---
 
