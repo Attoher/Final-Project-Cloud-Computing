@@ -1,43 +1,62 @@
-### 06:15:00 setup: container 'big' on a second host (spread puts it on hv101)
+### 03:49:54 setup: container 'big' (600 MB) needs a second container host
+container host ctr-tenant-a-1 is off: starting it (POST /tenant/vms/ctr-tenant-a-1/start)
   job ended: finished
   error: None
 GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
 ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
 ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
+big runs on ctr-tenant-a-2, on spoke hv101
 
-### 06:17:39 the laptop is pulled (hv101 off)
+### 03:52:29 the laptop is pulled (hv101 off)
   hv101  stopped
 
-### 06:17:46 step 1, notice: the hub marks the spoke NotReady; scale-down.sh shows the host LOST
-NotReady after 16 s
-/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 33: provider/capacity/scale-down.sh: Permission denied
+### 03:52:34 step 1, notice: the hub marks the spoke NotReady; scale-down.sh shows the host LOST
+NotReady after 23 s
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     384/1024MB   web,demo-router,demo-1
+  ctr-tenant-a-2   tenant-a     LOST      168/1024MB   big
+LOST, not answering (its laptop gone?): ctr-tenant-a-2  -> provider/runbook-capacity.md, recover after a laptop is lost
+nothing to delete (keep 0 empty per tenant)
 
-### 06:18:02 step 2, recover: delete what ran on the lost host, then the host (API, as the tenant)
+### 03:53:07 step 2, recover: delete what ran on the lost host, then the host (API, as the tenant)
   job ended: finished
   error: None
   job ended: finished
   error: None
-/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 38: provider/capacity/scale-down.sh: Permission denied
-capacity recovered after 40 s (the workload itself is recreated by its owner: PaaS / IaC)
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     384/1024MB   web,demo-router,demo-1
+nothing to delete (keep 0 empty per tenant)
+capacity recovered after 51 s (the workload itself is recreated by its owner: PaaS / IaC)
 
-### 06:18:26 step 3, the laptop comes back: rejoin, then remove the orphan guests
-  hv101    hv101    ok       0:05
+### 03:53:25 step 3, the laptop comes back: rejoin, wait until Ready, remove the orphans
+(if the kit was updated while it was off: ./cluster.sh update spokes, see the runbook)
+  hv101    hv101    ok       0:08
+hv101 Ready again
   hv101  ctr-tenant-a-2  orphan (on the spoke, unknown to the hub)
+not checked (not Ready): hv102 hv103 - run again once a returning laptop's spokes are Ready
 dry run: add --apply to remove them
   hv101  ctr-tenant-a-2  removed
+not checked (not Ready): hv102 hv103 - run again once a returning laptop's spokes are Ready
 
-### 06:18:37 step 4, check: the same host name can be used again on that spoke
+### 03:53:40 step 4, check: the same host name can be used again on that spoke
   job ended: finished
   error: None
 GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
 ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
 ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
-/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 48: provider/capacity/scale-down.sh: Permission denied
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     384/1024MB   web,demo-router,demo-1
+  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+nothing to delete (keep 0 empty per tenant)
 
-### 06:20:08 clean up: back to one host
+### 03:55:25 clean up: back to one host
   job ended: finished
   error: None
-/mnt/c/Users/inter/AppData/Local/Temp/claude/c1818c8154f92ad7/0e776ed7-e400-4469-bb73-4db9f56380c2/scratchpad/test-runbook.sh: line 52: provider/capacity/scale-down.sh: Permission denied
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     384/1024MB   web,demo-router,demo-1
+  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
+empty, to delete: ctr-tenant-a-2
+  ctr-tenant-a-2  deleting (/addon/containers/jobs/host-delete-3eefb59ee9b9)
+  ctr-tenant-a-2  finished
 GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
 ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
-ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
