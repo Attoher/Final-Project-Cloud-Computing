@@ -38,6 +38,15 @@ python3 paas/router/loadgen.py http://<campus url>/ --phases 60:15,60:70,150:150
 python3 paas/router/graph.py autoscale.csv load.csv -o scaling.svg
 ```
 
+The tests behind the evidence, to run again on the team cluster before the demo (each one's
+header lists its settings):
+
+```sh
+paas/router/test-autoscale.sh demo                           # D4: 03-*, autoscale.csv, load.csv, scaling.svg
+paas/router/test-rollout.sh demo traefik/whoami:v1.10.1      # 04-rolling-update.txt
+paas/router/test-laptop-pull.sh demo 9                       # 05-laptop-pull.txt (powers a spoke off)
+```
+
 ## How the router works
 
 - nginx (`nginx:alpine`, 64 MB, 1 vCPU) with `upstream app { include upstreams.conf; }`. Requests

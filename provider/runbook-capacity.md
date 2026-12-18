@@ -13,6 +13,7 @@ root.
 |---|---|
 | `provider/capacity/scale-down.sh` | lists a tenant's container hosts; deletes the empty ones (`--apply`), keeps `--keep N` warm; flags hosts that don't answer as `LOST` |
 | `provider/capacity/orphans.sh` | finds guests a spoke still holds but the hub forgot, and removes them (`--apply`) |
+| `provider/capacity/rehearse-lost-laptop.sh [SPOKE]` | rehearses "Recover after a laptop is lost" end to end on one spoke and writes the evidence; run it before the demo |
 
 ## Settings we chose
 
@@ -111,6 +112,10 @@ Rehearsed on the practice cluster, by powering a spoke off while a container hos
    finds nothing on the returning one (it says which spokes it did not check); this happened in
    the Part 2 rehearsal 20 s after `start` (`evidence/router/05-laptop-pull.txt`, B6 and B6b).
    Then `./cluster.sh update spokes` (see "A spoke that was off during an update").
+   Right after the spoke is `Ready`, a new container host on it may fail to pull its image
+   (`Run 'docker run --help'`); half a minute later the same request works. Retry it, or wait
+   30 s before you put new containers there. Seen once in a rehearsal run on 2026-12-18;
+   `rehearse-lost-laptop.sh` retries once by itself.
    Skipping this step breaks the next scale-up: the add-on reuses host names (`ctr-<tenant>-N`),
    `spread` sends the new host to the returned laptop (it has the most room), and the spoke
    refuses with `guest ctr-<tenant>-N already exists`.
@@ -145,8 +150,8 @@ the guests come back `shut off`, the container hosts among them, and nothing sta
 | `evidence/capacity/03-scale-down.txt` | `scale-down.sh`: dry run, `--keep 1`, the add-on refusing a busy host, `--apply` |
 | `evidence/capacity/04-lost-spoke.txt` | a spoke lost with a host on it: what the hub and the add-on show, recovery, and the orphan it leaves |
 | `evidence/capacity/05-orphans-after-return.txt` | `orphans.sh` finding and removing that orphan |
-| `evidence/capacity/06-runbook-rehearsal.txt` | the whole recovery end to end, and the host name reused on the returned spoke (`scale-down.sh` lines there failed on a lost execute bit; 07 repeats them) |
-| `evidence/capacity/07-lost-detection.txt` | `scale-down.sh` marking the lost host `LOST`, recovery, clean-up |
+| `evidence/capacity/06-runbook-rehearsal.txt` | the whole recovery end to end with `rehearse-lost-laptop.sh`: NotReady, `LOST`, capacity back, orphan removed, the host name reused on the returned spoke |
+| `evidence/capacity/07-lost-detection.txt` | an earlier run of the detection part: `scale-down.sh` marking the lost host `LOST`, recovery, clean-up |
 | `evidence/capacity/08-hub-restart-host-off.txt` | after a hub host restart the container host is `shut off`; started again through the API |
 | `evidence/router/05-laptop-pull.txt` | Part 2's laptop pull: replicas on the lost host replaced on another spoke, under load |
 
