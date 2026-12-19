@@ -1,0 +1,34 @@
+# 3-Level Cloud Metering Snapshot (IaaS + PaaS + SaaS)
+
+## Level 1 — IaaS (VMs billed per VM-hour via Cloud API / vdc_meter.py)
+- vm=ctr-tenant-a-1 flavor=medium vcpus=2 mem_mb=1024 state=running
+
+## Level 2 — PaaS (Containers on vdc-containers + paasrouter)
+- ctr=cloudnotes-1 host=ctr-tenant-a-1 cpus=0.25 mem_mb=128 status=running
+- ctr=cloudnotes-2 host=ctr-tenant-a-1 cpus=0.25 mem_mb=128 status=running
+- ctr=cloudnotes-db host=ctr-tenant-a-1 cpus=0.5 mem_mb=320 status=running
+- ctr=cloudnotes-router host=ctr-tenant-a-1 cpus=1.0 mem_mb=64 status=running
+
+## Level 3 — SaaS (CloudNotes GET /metrics for vdc_meter.py custom command)
+{
+  "app": "cloudnotes",
+  "customers": [
+    {
+      "notes_count": 1,
+      "requests": 3,
+      "username": "alice"
+    },
+    {
+      "notes_count": 0,
+      "requests": 2,
+      "username": "bob"
+    }
+  ],
+  "customers_count": 2,
+  "replica": "29e059aaf460",
+  "requests_total": 1471
+}
+
+## Sample vdc_meter.py command format (TENANT METRIC_KEY VALUE):
+tenant-a saas:alice 3
+tenant-a saas:bob 2

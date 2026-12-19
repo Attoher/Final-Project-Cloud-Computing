@@ -1,0 +1,16 @@
+# Cross-Testing CLI PaaS (paas/paas.py) — Deliverable D3
+Tester (non-author): Cantika (kurrobb)
+Tenant account: tenant-a (tested on ctr-tenant-a-1)
+
+## 1. Commands Verified
+- python3 paas/paas.py info
+- python3 paas/paas.py deploy test-d3 nginx:alpine --package small --env MODE=crosstest -> Status: finished (Deployment berhasil)
+- python3 paas/paas.py list -> shows test-d3 running alongside cloudnotes containers
+- python3 paas/paas.py logs (test-d3) -> nginx startup logs returned
+- python3 paas/paas.py delete (test-d3) -> Status: finished (Penghapusan berhasil)
+
+## 2. UX & Functional Findings for CLI Authors
+1. Repeated login prompts: `paas.py` prompts `Username:` and `Password:` on every subcommand instead of reading `VDC_USER`/`VDC_PASS` env vars or caching a short-lived token (unlike `paasrouter.py`).
+2. Positional argument ignored on `delete`: argparse accepts `paas.py delete <app>`, yet `delete_container()` always prompts `input("Nama container: ")` interactively.
+3. Hardcoded container port & internal expose: `deploy_container()` hardcodes `"ports": [80]` and `"expose": "internal"`, so services on custom ports (e.g. MariaDB `:3306`) or campus-exposed apps cannot be deployed with `paas.py` alone.
+4. Job polling timeout (120 s): `monitor_job()` stops after 60 × 2 s (`Batas pengecekan tercapai`) when a deployment triggers creating a new container host (`ctr-tenant-a-2`), even though the background job continues on the server.
