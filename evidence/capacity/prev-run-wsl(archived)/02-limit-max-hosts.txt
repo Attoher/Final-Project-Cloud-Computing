@@ -1,0 +1,10 @@
+### 2. container 'extra' (600 MB): no host has room, tenant already has --max-hosts (2) hosts
+POST /addon/containers name=extra mem_mb=600 -> {"job": "container-create-721db9388982", "status_url": "/addon/containers/jobs/container-create-721db9388982"}
+job ended: failed
+state: failed | error: no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+   2026-12-06T06:09:43Z failed: no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
+
+### the failed container's record, then removed
+{"tenant": "tenant-a", "name": "extra", "host": null, "image": "nginx:alpine", "command": [], "cpus": 0.5, "mem_mb": 600, "env": {}, "ports": [], "expose": "internal", "address": null, "floating_ip": null, "status": "error", "error": "no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host", "created": "2026-12-06T06:09:43Z"}
+DELETE -> {"job": "container-delete-217321dadfd3", "status_url": "/addon/containers/jobs/container-delete-217321dadfd3"}
+job ended: finished

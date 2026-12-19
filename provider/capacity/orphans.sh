@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# orphans.sh: find guests that a spoke still has but the hub no longer knows, and remove them.
+# orphans.sh: find guests that a spoke still has but the hub no longer has there, and remove them.
 # Run on the hub host, as root, from anywhere:
 #
 #   ./orphans.sh            list them (dry run)
@@ -18,18 +18,20 @@ K="$KIT/cluster.sh"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 APPLY=0; [ "${1:-}" = --apply ] && APPLY=1
 
-known=$("$K" hubctl vms | awk 'NR>1 {print $1}')
+# name and node: a guest recreated under the same name on another spoke leaves an orphan too
+known=$("$K" hubctl vms | tr -d '\r' | awk 'NR>1 {print $1 "@" $3}')
+[ -n "$known" ] || "$K" hubctl vms >/dev/null || { echo "the hub does not answer" >&2; exit 1; }
 nodes=$("$K" hubctl nodes | awk 'NR>1 && $4=="Ready" {print $1}')
 found=0 rc=0
 for n in $nodes; do
   for g in $("$K" hubctl exec "$n" lab-guest list 2>/dev/null | awk '{print $1}'); do
-    printf '%s\n' "$known" | grep -qx "$g" && continue
+    printf '%s\n' "$known" | grep -qxF "$g@$n" && continue
     found=1
     if [ "$APPLY" = 1 ]; then
       if "$K" hubctl exec "$n" lab-guest del "$g" >/dev/null 2>&1; then echo "  $n  $g  removed"
       else echo "  $n  $g  FAILED to remove"; rc=1; fi
     else
-      echo "  $n  $g  orphan (on the spoke, unknown to the hub)"
+      echo "  $n  $g  orphan (on the spoke, but not there for the hub)"
     fi
   done
 done

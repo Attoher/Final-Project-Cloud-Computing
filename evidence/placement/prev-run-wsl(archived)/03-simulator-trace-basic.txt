@@ -1,0 +1,151 @@
+--- a-web1 (tenant-a, 512 MB, 1 vCPU)
+    CHOICE hv102
+    RANK hv102 83.3 mem=48 cpu=97 steal=97 psi=100 spread=100
+    RANK hv201 80.7 mem=48 cpu=85 steal=97 psi=99 spread=100
+    RANK hub 75.2 mem=33 cpu=80 steal=97 psi=98 spread=100
+    RANK hv101 64.9 mem=12 cpu=65 steal=94 psi=96 spread=100
+--- a-web2 (tenant-a, 512 MB, 1 vCPU)
+    CHOICE hv201
+    RANK hv201 80.7 mem=48 cpu=85 steal=97 psi=99 spread=100
+    RANK hub 71.8 mem=33 cpu=80 steal=97 psi=98 spread=66
+    RANK hv102 67.6 mem=22 cpu=91 steal=94 psi=99 spread=40
+    RANK hv101 61.6 mem=12 cpu=65 steal=94 psi=96 spread=66
+--- a-db1 (tenant-a, 1024 MB, 2 vCPU)
+    CHOICE hv201
+    RANK hv201 65.9 mem=22 cpu=82 steal=95 psi=98 spread=40
+    SKIP hub disk 9000 MB free < 8192 MB + 20%
+    SKIP hv101 kit: booked_ram_761<1024
+    SKIP hv102 kit: booked_ram_953<1024
+--- b-web1 (tenant-b, 512 MB, 1 vCPU)
+    CHOICE hub
+    RANK hub 75.2 mem=33 cpu=80 steal=97 psi=98 spread=100
+    RANK hv102 73.6 mem=22 cpu=91 steal=94 psi=99 spread=100
+    RANK hv201 66.2 mem=9 cpu=76 steal=93 psi=97 spread=100
+    RANK hv101 64.9 mem=12 cpu=65 steal=94 psi=96 spread=100
+--- b-k8s-cp1 (tenant-b, 1024 MB, 2 vCPU)
+    NONE no node fits b-k8s-cp1 (1024 MB, 2 vCPU)
+    SKIP hub kit: booked_ram_761<1024
+    SKIP hv101 kit: booked_ram_761<1024
+    SKIP hv102 kit: booked_ram_953<1024
+    SKIP hv201 kit: booked_ram_873<1024
+--- b-k8s-w1 (tenant-b, 1024 MB, 2 vCPU)
+    NONE no node fits b-k8s-w1 (1024 MB, 2 vCPU)
+    SKIP hub kit: booked_ram_761<1024
+    SKIP hv101 kit: booked_ram_761<1024
+    SKIP hv102 kit: booked_ram_953<1024
+    SKIP hv201 kit: booked_ram_873<1024
+--- b-k8s-w2 (tenant-b, 1024 MB, 2 vCPU)
+    NONE no node fits b-k8s-w2 (1024 MB, 2 vCPU)
+    SKIP hub kit: booked_ram_761<1024
+    SKIP hv101 kit: booked_ram_761<1024
+    SKIP hv102 kit: booked_ram_953<1024
+    SKIP hv201 kit: booked_ram_873<1024
+--- c-test1 (tenant-c, 192 MB, 1 vCPU)
+    CHOICE hv102
+    RANK hv102 78.5 mem=38 cpu=91 steal=94 psi=99 spread=100
+    RANK hub 71.9 mem=28 cpu=74 steal=94 psi=97 spread=100
+    RANK hv101 69.8 mem=28 cpu=65 steal=94 psi=96 spread=100
+    RANK hv201 68.6 mem=17 cpu=76 steal=93 psi=97 spread=100
+--- c-test2 (tenant-c, 192 MB, 1 vCPU)
+    CHOICE hv201
+    RANK hv201 68.6 mem=17 cpu=76 steal=93 psi=97 spread=100
+    RANK hub 68.6 mem=28 cpu=74 steal=94 psi=97 spread=66
+    RANK hv102 67.7 mem=28 cpu=85 steal=92 psi=98 spread=40
+    RANK hv101 66.4 mem=28 cpu=65 steal=94 psi=96 spread=66
+--- c-app1 (tenant-c, 768 MB, 1 vCPU)
+    NONE no node fits c-app1 (768 MB, 1 vCPU)
+    SKIP hub kit: booked_ram_761<768
+    SKIP hv101 kit: booked_ram_761<768
+    SKIP hv102 kit: booked_ram_761<768
+    SKIP hv201 kit: booked_ram_681<768
+--- c-app2 (tenant-c, 768 MB, 1 vCPU)
+    NONE no node fits c-app2 (768 MB, 1 vCPU)
+    SKIP hub kit: booked_ram_761<768
+    SKIP hv101 kit: booked_ram_761<768
+    SKIP hv102 kit: booked_ram_761<768
+    SKIP hv201 kit: booked_ram_681<768
+--- a-big1 (tenant-a, 1536 MB, 2 vCPU)
+    NONE no node fits a-big1 (1536 MB, 2 vCPU)
+    SKIP hub kit: booked_ram_761<1536
+    SKIP hv101 kit: booked_ram_761<1536
+    SKIP hv102 kit: booked_ram_761<1536
+    SKIP hv201 kit: booked_ram_681<1536
+
+== ./spread.sh: 6 placed, 6 not placed (b-k8s-cp1, b-k8s-w1, b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hub           2    704/1465 MB   2/2      26   1.8  b-web1
+  hv101         2    704/1465 MB   2/2      35     2  -
+  hv102         2    704/1465 MB   2/2      15   2.5  a-web1,c-test1
+  hv201         4   2752/3433 MB   6/4      27   2.5  a-web2,a-db1,c-test2
+--- a-web1 (tenant-a, 512 MB, 1 vCPU)
+    CHOICE hub
+    RANK hub 100 first=100
+--- a-web2 (tenant-a, 512 MB, 1 vCPU)
+    CHOICE hub
+    RANK hub 100 first=100
+--- a-db1 (tenant-a, 1024 MB, 2 vCPU)
+    CHOICE hv102
+    RANK hv102 100 first=100
+    SKIP hub kit: booked_ram_249<1024
+    SKIP hv101 kit: booked_ram_761<1024
+--- b-web1 (tenant-b, 512 MB, 1 vCPU)
+    CHOICE hv101
+    RANK hv101 100 first=100
+    SKIP hub kit: booked_ram_249<512
+    SKIP hv102 kit: booked_ram_441<512
+--- b-k8s-cp1 (tenant-b, 1024 MB, 2 vCPU)
+    CHOICE hv201
+    RANK hv201 100 first=100
+    SKIP hub kit: booked_ram_249<1024
+    SKIP hv101 kit: booked_ram_249<1024
+    SKIP hv102 kit: booked_ram_441<1024
+--- b-k8s-w1 (tenant-b, 1024 MB, 2 vCPU)
+    CHOICE hv201
+    RANK hv201 100 first=100
+    SKIP hub kit: booked_ram_249<1024
+    SKIP hv101 kit: booked_ram_249<1024
+    SKIP hv102 kit: booked_ram_441<1024
+--- b-k8s-w2 (tenant-b, 1024 MB, 2 vCPU)
+    NONE no node the kit allows
+    SKIP hub kit: booked_ram_249<1024
+    SKIP hv101 kit: booked_ram_249<1024
+    SKIP hv102 kit: booked_ram_441<1024
+    SKIP hv201 kit: booked_ram_361<1024
+--- c-test1 (tenant-c, 192 MB, 1 vCPU)
+    CHOICE hub
+    RANK hub 100 first=100
+--- c-test2 (tenant-c, 192 MB, 1 vCPU)
+    CHOICE hv101
+    RANK hv101 100 first=100
+    SKIP hub kit: booked_ram_57<192
+--- c-app1 (tenant-c, 768 MB, 1 vCPU)
+    NONE no node the kit allows
+    SKIP hub kit: booked_ram_57<768
+    SKIP hv101 kit: booked_ram_57<768
+    SKIP hv102 kit: booked_ram_441<768
+    SKIP hv201 kit: booked_ram_361<768
+--- c-app2 (tenant-c, 768 MB, 1 vCPU)
+    NONE no node the kit allows
+    SKIP hub kit: booked_ram_57<768
+    SKIP hv101 kit: booked_ram_57<768
+    SKIP hv102 kit: booked_ram_441<768
+    SKIP hv201 kit: booked_ram_361<768
+--- a-big1 (tenant-a, 1536 MB, 2 vCPU)
+    NONE no node the kit allows
+    SKIP hub kit: booked_ram_57<1536
+    SKIP hv101 kit: booked_ram_57<1536
+    SKIP hv102 kit: booked_ram_441<1536
+    SKIP hv201 kit: booked_ram_361<1536
+
+== ./firstfit.sh: 8 placed, 4 not placed (b-k8s-w2, c-app1, c-app2, a-big1)
+  NODE     GUESTS     RAM BOOKED     vCPU  CPU% STEAL  PLACED HERE
+  hub           4   1408/1465 MB   4/2      38   3.2  a-web1,a-web2,c-test1
+  hv101         4   1408/1465 MB   4/2      47   3.5  b-web1,c-test2
+  hv102         1   1024/1465 MB   2/2      15   2.5  a-db1
+  hv201         3   3072/3433 MB   6/4      27   2.5  b-k8s-cp1,b-k8s-w1
+
+== comparison
+  PLUG-IN          PLACED NODES USED RAM SPREAD MAX STEAL MS/DECISION
+  ./spread.sh           6          3      13.9%      2.5%           2
+  ./firstfit.sh         8          4      10.7%      3.5%           2
+  RAM SPREAD: standard deviation of booked RAM % across nodes (low = even, high = packed)

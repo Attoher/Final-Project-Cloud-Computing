@@ -1,0 +1,180 @@
+
+### 22:33:33 B0. both spokes Ready and updated (./cluster.sh update spokes, then cloud stop/start for the Redis socket)
+  hv102  already running
+NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
+hub      10.20.0.2      52:54:00:20:00:02 Ready     1      441/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 Ready     0      1465/1977 MB
+hv102    10.20.1.102    52:54:00:21:01:02 Ready     0      1465/1977 MB
+hv103    10.20.1.103    52:54:00:21:01:03 NotReady  0      1465/1977 MB
+
+### 22:33:36 B1. scale to 9: host 1 is full, so a second container host comes (placed by spread)
+22:33:37 replicas: adding demo-2, demo-3, demo-4, demo-5, demo-6, demo-7, demo-8, demo-9
+22:35:44 router demo-router: 9 upstream(s) 10.100.20.10:20001 10.100.20.10:20004 10.100.20.10:20002 10.100.20.10:20008 10.100.20.10:20007 10.100.20.10:20006 10.100.20.10:20005 10.100.20.11:20000 10.100.20.11:20001
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+replica  demo-2           ctr-tenant-a-1   ok  10.100.20.10:20004
+replica  demo-3           ctr-tenant-a-1   ok  10.100.20.10:20002
+replica  demo-4           ctr-tenant-a-1   ok  10.100.20.10:20008
+replica  demo-5           ctr-tenant-a-1   ok  10.100.20.10:20007
+replica  demo-6           ctr-tenant-a-1   ok  10.100.20.10:20006
+replica  demo-7           ctr-tenant-a-1   ok  10.100.20.10:20005
+replica  demo-8           ctr-tenant-a-2   ok  10.100.20.11:20000
+replica  demo-9           ctr-tenant-a-2   ok  10.100.20.11:20001
+spread   9 replica(s) on 2 host(s): ctr-tenant-a-1 7, ctr-tenant-a-2 2
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv101    alpine     10.100.20.11     1024   running
+the replicas on ctr-tenant-a-2 run on spoke hv101: that laptop is pulled
+
+### 22:35:47 B2. load 20 req/s for 420 s; the autoscaler runs with --min 9 --max 9 (heals after 2 failed rounds)
+
+### 22:36:17 B3. PULL: hv101 powered off
+  hv101  stopped
+  +22 s: router ok, 7/9 replicas answer, node Ready
+  +39 s: router ok, 7/9 replicas answer, node NotReady
+  +50 s: router ok, 7/9 replicas answer, node NotReady
+  +61 s: router ok, 7/9 replicas answer, node NotReady
+  +73 s: router ok, 7/9 replicas answer, node NotReady
+  +84 s: router ok, 7/9 replicas answer, node NotReady
+  +96 s: router ok, 7/9 replicas answer, node NotReady
+  +107 s: router ok, 7/9 replicas answer, node NotReady
+  +118 s: router ok, 7/9 replicas answer, node NotReady
+  +130 s: router ok, 7/9 replicas answer, node NotReady
+  +141 s: router ok, 7/9 replicas answer, node NotReady
+  +152 s: router ok, 7/9 replicas answer, node NotReady
+  +164 s: router ok, 7/9 replicas answer, node NotReady
+  +175 s: router ok, 9/9 replicas answer, node NotReady
+  RECOVERED 175 s after the pull
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+replica  demo-2           ctr-tenant-a-1   ok  10.100.20.10:20004
+replica  demo-3           ctr-tenant-a-1   ok  10.100.20.10:20002
+replica  demo-4           ctr-tenant-a-1   ok  10.100.20.10:20008
+replica  demo-5           ctr-tenant-a-1   ok  10.100.20.10:20007
+replica  demo-6           ctr-tenant-a-1   ok  10.100.20.10:20006
+replica  demo-7           ctr-tenant-a-1   ok  10.100.20.10:20005
+replica  demo-8           ctr-tenant-a-2   ok  10.100.20.11:20000
+replica  demo-9           ctr-tenant-a-2   ok  10.100.20.11:20001
+spread   9 replica(s) on 2 host(s): ctr-tenant-a-1 7, ctr-tenant-a-2 2
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+ctr-tenant-a-2 tenant-a     hv102    alpine     10.100.20.11     1024   running
+
+### 22:42:47 B4. the autoscaler's log
+22:35:47 autoscale demo: 9..9 replicas, 20 requests/s each, every 10.0 s, csv evidence/router/pull-autoscale.csv
+22:35:48 rate - req/s  replicas 9  wanted 9  hosts 2  
+22:35:58 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:08 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:18 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:33 a replica does not answer (round 1)
+22:36:33 20.0 req/s wants 9, but waiting for the heal first
+22:36:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:36:42 a replica does not answer (round 2)
+22:36:57 replicas lost: demo-8, demo-9
+22:37:01 container host ctr-tenant-a-2 is lost and now empty: deleting it
+22:37:11 replicas: adding demo-8, demo-9
+22:39:12 router demo-router: 9 upstream(s) 10.100.20.10:20001 10.100.20.10:20004 10.100.20.10:20002 10.100.20.10:20008 10.100.20.10:20007 10.100.20.10:20006 10.100.20.10:20005 10.100.20.11:20000 10.100.20.11:20001
+22:39:12 rate - req/s  replicas 9  wanted -  hosts 2  heal
+22:39:13 rate - req/s  replicas 9  wanted 9  hosts 2  
+22:39:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:48 a replica does not answer (round 1)
+22:39:48 20.0 req/s wants 9, but waiting for the heal first
+22:39:48 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:39:53 rate 20.1 req/s  replicas 9  wanted 9  hosts 2  
+22:40:03 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:33 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:40:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:40:53 rate 20.1 req/s  replicas 9  wanted 9  hosts 2  
+22:41:03 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:41:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:23 rate 19.9 req/s  replicas 9  wanted 9  hosts 2  
+22:41:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:41:53 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:03 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:13 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:23 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:33 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:43 rate 20.0 req/s  replicas 9  wanted 9  hosts 2  
+22:42:47 stopped
+
+### 22:42:47 B5. requests during the pull (from loadgen, per 10 s; the pull is at about 30 s)
+  15:35:40  offered   40  ok   40  errors 0
+  15:35:50  offered  200  ok  200  errors 0
+  15:36:00  offered  200  ok  200  errors 0
+  15:36:10  offered  200  ok  200  errors 0
+  15:36:20  offered  200  ok  196  errors 0
+  15:36:30  offered  200  ok  200  errors 4
+  15:36:40  offered  200  ok  200  errors 0
+  15:36:50  offered  200  ok  198  errors 0
+  15:37:00  offered  200  ok  202  errors 0
+  15:37:10  offered  200  ok  199  errors 0
+  15:37:20  offered  200  ok  200  errors 1
+  15:37:30  offered  200  ok  200  errors 0
+  15:37:40  offered  200  ok  200  errors 0
+  15:37:50  offered  200  ok  193  errors 0
+  15:38:00  offered  200  ok  207  errors 0
+  15:38:10  offered  200  ok  200  errors 0
+  15:38:20  offered  200  ok  200  errors 0
+  15:38:30  offered  200  ok  200  errors 0
+  15:38:40  offered  200  ok  200  errors 0
+  15:38:50  offered  200  ok  200  errors 0
+  15:39:00  offered  200  ok  200  errors 0
+  15:39:10  offered  200  ok  200  errors 0
+  15:39:20  offered  200  ok  200  errors 0
+  15:39:30  offered  200  ok  199  errors 0
+  15:39:40  offered  200  ok  201  errors 0
+  15:39:50  offered  200  ok  200  errors 0
+  15:40:00  offered  200  ok  200  errors 0
+  15:40:10  offered  200  ok  200  errors 0
+  15:40:20  offered  200  ok  200  errors 0
+  15:40:30  offered  200  ok  200  errors 0
+  15:40:40  offered  200  ok  200  errors 0
+  15:40:50  offered  200  ok  200  errors 0
+  15:41:00  offered  200  ok  200  errors 0
+  15:41:10  offered  200  ok  200  errors 0
+  15:41:20  offered  200  ok  200  errors 0
+  15:41:30  offered  200  ok  200  errors 0
+  15:41:40  offered  200  ok  200  errors 0
+  15:41:50  offered  200  ok  200  errors 0
+  15:42:00  offered  200  ok  200  errors 0
+  15:42:10  offered  200  ok  200  errors 0
+  15:42:20  offered  200  ok  200  errors 0
+  15:42:30  offered  200  ok  200  errors 0
+  15:42:40  offered  160  ok  160  errors 0
+  total: ok 8395, errors 5 (0.06%)
+
+### 22:42:47 B6. the laptop comes back: rejoin, then remove the orphans (Part 1 runbook step 4)
+  VM       NODE     RESULT   TIME
+  hv101    hv101    ok       0:06
+no orphan guests on the Ready spokes
+no orphan guests on the Ready spokes
+
+### 22:43:18 B7. back to the baseline: 1 replica, empty hosts deleted
+22:43:19 replicas: removing demo-2, demo-3, demo-4, demo-5, demo-6, demo-7, demo-8, demo-9 (router first, so no new request goes to them)
+22:43:21 router demo-router: 1 upstream(s) 10.100.20.10:20001
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     384/1024MB   web,demo-router,demo-1
+  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
+empty, to delete: ctr-tenant-a-2
+  ctr-tenant-a-2  deleting (/addon/containers/jobs/host-delete-fd831f313e6a)
+  ctr-tenant-a-2  finished
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.100.20.10     1024   running
+
+### 22:43:48 B6b. orphans again, now that hv101 is Ready
+NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
+hub      10.20.0.2      52:54:00:20:00:02 Ready     1      441/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 Ready     0      1465/1977 MB
+hv102    10.20.1.102    52:54:00:21:01:02 Ready     0      1465/1977 MB
+hv103    10.20.1.103    52:54:00:21:01:03 NotReady  0      1465/1977 MB
+  hv101  ctr-tenant-a-2  orphan (on the spoke, unknown to the hub)
+dry run: add --apply to remove them
+  hv101  ctr-tenant-a-2  removed

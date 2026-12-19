@@ -27,7 +27,7 @@ $P scale demo 4
 $P rate demo              # requests/s measured at the router
 $P rollout demo traefik/whoami:v1.10.1          # rolling update, one replica at a time
 $P heal demo              # replace the router / replicas whose host is lost
-$P autoscale demo --min 1 --max 10 --target 20 --csv evidence/router/autoscale.csv
+$P autoscale demo --min 1 --max 10 --target 20 --csv evidence/router/03-autoscale.csv
 $P delete demo
 ```
 
@@ -37,6 +37,9 @@ Load test and graph:
 python3 paas/router/loadgen.py http://<campus url>/ --phases 60:15,60:70,150:150,60:70,30:10 --csv load.csv
 python3 paas/router/graph.py autoscale.csv load.csv -o scaling.svg
 ```
+
+The tests behind the evidence are in `paas/router/tests/`, one script per evidence file (see
+[Evidence](#evidence)). Run them again on the team cluster before the demo.
 
 ## How the router works
 
@@ -74,25 +77,27 @@ the rate. Target tracking:
 - **Heal**: each round also checks that the router and every replica answer. After two failed
   rounds it runs `heal`.
 
-Result (`evidence/router/03-*`, `scaling.svg`): a stepped load 15 → 70 → 150 → 70 → 10 req/s.
-Replicas went 1 → 2 → 4 → 5 → 8 → 9; at 8 the first host was full and a second container host
-came, placed by `spread` on the other spoke. After the load stopped, replicas went down one by one
-to 1 and the empty host was deleted.
+Result (`evidence/router/03-*`, graph `03-autoscale-graph.svg`): a stepped load 15 → 70 → 150 → 70 → 10 req/s.
+Replicas went 1 → 4 → 8; at 8 the first host was full and a second container host came. When the
+load fell, replicas went down one by one to 1 and the empty host was deleted. All 32 100 requests
+were answered:
 
-| Offered | Errors |
-|---|---|
-| 10–15 req/s | 0 % |
-| 70 req/s | 1.5 % |
-| 150 req/s | 9.5 % |
+| Offered | Errors (2026-12-18, Ubuntu, keep-alive) | Errors (2026-12-10, WSL, a new connection per request) |
+|---|---|---|
+| 10–15 req/s | 0 % | 0 % |
+| 70 req/s | 0 % | 1.5 % |
+| 150 req/s | 0 % | 9.5 % |
 
 What limited us (for the report's Elasticity section):
 
-- **A new container host takes about 80 s.** The step to 150 req/s needed one; until it was ready
-  the 5 replicas got more than their share, and errors came. Keeping one warm host
+- **A new container host takes over a minute** (70 s on Ubuntu, about 80 s under WSL). Until it is
+  ready, the replicas there are get more than their share. Keeping one warm host
   (`--keep-hosts 1`) or adding one before the load test removes that wait.
+- **The connection table of a container host**, for clients without keep-alive: see "Limits we
+  know".
 - **One laptop.** On the practice cluster the hub, the spokes and the load generator share one
-  PC (WSL, 16 GB with Windows). The new host VM booting took CPU and RAM from the hub, and the
-  router briefly stopped answering. On the team cluster the hosts sit on other laptops.
+  PC. Under WSL the router briefly stopped answering while the new host VM booted; on native Ubuntu
+  it did not. On the team cluster the hosts sit on other laptops.
 - **`--max-hosts 2` and the tenant quota** cap the PaaS tenant at two container hosts (Part 1's
   runbook): 9–10 small replicas with the router and the other apps.
 
@@ -110,7 +115,7 @@ This is the interface for the PaaS deploy owners: `deploy <app> <image>` on an e
 
 Result (`evidence/router/04-rolling-update.txt`), 3 replicas under 30 req/s for 200 s:
 
-- to `traefik/whoami:v1.10.1`: 3 replicas replaced in 30 s;
+- to `traefik/whoami:v1.10.1`: 3 replicas replaced in 26 s;
 - to `traefik/whoami:no-such-tag`: the first new replica failed, the rollout stopped (exit 1),
   the 3 old replicas kept serving;
 - requests during both: **6000 ok, 0 errors**.
@@ -142,15 +147,17 @@ a second host on spoke hv101; load 20 req/s through the router; hv101 powered of
 | After the pull | What happened |
 |---|---|
 | 0 s | hv101 off; the router skips its 2 replicas at once |
-| +16 s | first failed health round; the autoscaler holds scaling |
-| +25 s | second failed round: heal starts (rechecks 3 s later, so a slow host is not taken for lost) |
-| +40 s | heal deletes the 2 lost replicas, then the lost host |
-| +54 s | 2 new replicas asked; the container service creates a new host, placed by `spread` on hv102 |
-| **+175 s** | **all 9 replicas answer again, on hub + hv102** |
+| +1 s | first failed health round; the autoscaler holds scaling |
+| +15 s | second failed round: heal starts (rechecks 3 s later, so a slow host is not taken for lost) |
+| +29 s | heal deletes the 2 lost replicas; the lost host follows at +41 s |
+| +49 s | 2 new replicas asked; the container service creates a new host, placed by `spread` on hv102 |
+| **+112 s** | **all 9 replicas answer again, on hub + hv102** |
 
-Requests during the whole test: **8395 ok, 5 errors (0.06 %)**, all in the first 60 s.
+Requests during the whole test: **2836 ok, 4 errors (0.14 %)**, all in the first 20 s. Back on, hv101
+still had the old `ctr-tenant-a-2`, while the hub had a new one of that name on hv102; the last
+steps of the test find and remove the old one.
 
-The first attempt (`05a-laptop-pull-first-try.txt`) did not recover: the app kept answering
+The first attempt (`evidence/router/prev-run-wsl(archived)/archive/05a-laptop-pull-first-try.txt`) did not recover: the app kept answering
 (0.05 % errors), but the new host failed on hv102, which had missed a kit update while it was off
 (`lab-guest add: unknown option --gw`), and the failed host then blocked `--max-hosts`. Both are
 fixed: the PaaS now deletes such hosts, and Part 1's runbook has "A spoke that was off during an
@@ -171,21 +178,38 @@ When the laptop comes back, run Part 1's `provider/capacity/orphans.sh --apply`
 - The hub host is never pulled, and the router of our demo app ran on the hub's container host.
   If the router's host is lost, `heal` recreates it on the same campus port; the URL is down
   until then (about one heal round plus the time to start nginx, longer if a new host is needed).
+- **A container host tracks 8192 connections** (`nf_conntrack_max` of the 1 GB VM), each for about
+  2 minutes after it closed. Clients that open a new connection per request fill that table above
+  some 68 requests/s, and the host then drops new connections for all its containers. Found on
+  2026-12-18: `ab` without keep-alive left the router and both replicas not answering for a
+  while (`nf_conntrack: table full, dropping packet` in the host's `dmesg`). `loadgen.py` now keeps its
+  connections open, as browsers do (`--no-keepalive` for the old way). The errors at 70 and 150
+  req/s in the WSL run, which used a new connection per request, probably had the same cause.
+  The limit belongs to the VM, not to our router; a container host with more RAM gets a bigger table.
+- **A container deleted while its host does not answer may still run there.** The container service
+  then says "did not answer; the container goes with the host" and forgets it. If the host was
+  only busy, the old container keeps its name and port, and the next replica of that name fails
+  with `Run 'docker run --help'`. Seen on 2026-12-18 after the full connection table above. The PaaS
+  deletes a replica that failed to start, and that removed the leftover too: scale again.
 - The autoscaler is one process on the hub host. If it stops, the app keeps running at its
   current size, without scaling or healing.
 
 ## Evidence
 
-| File | Shows |
-|---|---|
-| `evidence/router/01-create-and-route.txt` | app created; requests alternate between replicas; control path refuses without the key |
-| `evidence/router/02-rate-and-scale.txt` | rate measured at the router under `ab`; scale 2 → 4 → 2 with no failed request |
-| `evidence/router/03-autoscale-log.txt`, `03-autoscale-summary.txt` | the autoscaler under the stepped load: every decision, errors per load level |
-| `evidence/router/autoscale.csv`, `load.csv` | the data: rate, replicas, hosts (per round); offered, ok, errors, latency (per second) |
-| `evidence/router/scaling.svg` | **the D4 graph**: scale up and down, with container hosts |
-| `evidence/router/04-rolling-update.txt` | rolling update under load; a bad image stopped with the old replicas kept |
-| `evidence/router/05-laptop-pull.txt`, `05-pull-autoscaler-log.txt`, `pull-load.csv` | a spoke powered off with replicas on it, under load: detection, heal, recovery in 175 s |
-| `evidence/router/05a-*` | the first attempt, which found the stale spoke and the blocking `error` host |
+Every script writes the files of the same name (run as root on the hub host), for example
+`sudo paas/router/tests/03-autoscale.sh`.
 
-Taken on the single-laptop practice cluster (WSL). Internal and campus addresses in these files
+| Script (`paas/router/tests/`) | Evidence (`evidence/router/`) | Shows |
+|---|---|---|
+| `01-create-and-route.sh` | `01-create-and-route.txt` | app created; requests alternate between replicas; control path refuses without the key |
+| `02-rate-and-scale.sh` | `02-rate-and-scale.txt` | rate measured at the router under `ab`; scale 2 → 4 → 2 with no failed request |
+| `03-autoscale.sh` | `03-autoscale.txt`, `-log.txt`, `-load-log.txt` | the autoscaler under the stepped load: errors per load level, every decision |
+| | `03-autoscale.csv`, `-load.csv` | the data: rate, replicas, hosts (per round); offered, ok, errors, latency (per second) |
+| | `03-autoscale-graph.svg` | **the D4 graph**: scale up and down, with container hosts |
+| `04-rolling-update.sh` | `04-rolling-update.txt`, `-load.csv` | rolling update under load; a bad image stopped with the old replicas kept |
+| `05-laptop-pull.sh` | `05-laptop-pull.txt`, `-autoscaler-log.txt`, `-autoscale.csv`, `-load.csv` | a spoke powered off with replicas on it, under load: detection, heal, recovery |
+
+The runs on the WSL practice cluster are in `evidence/router/prev-run-wsl(archived)/`.
+
+Taken on the single-laptop practice cluster (Ubuntu 26.04). Internal and campus addresses in these files
 must be redacted before the report (rule 6).

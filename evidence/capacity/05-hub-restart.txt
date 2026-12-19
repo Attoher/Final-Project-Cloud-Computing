@@ -1,0 +1,17 @@
+### 14:11:12 after a restart of the hub host
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   shut off
+container hosts:
+  ctr-tenant-a-1   tenant-a     LOST      512/1024MB   web
+LOST, not answering (its laptop gone?): ctr-tenant-a-1  -> provider/runbook-capacity.md, recover after a laptop is lost
+nothing to delete (keep 0 empty per tenant)
+
+### 14:11:15 start ctr-tenant-a-1 through the API, as the tenant
+{"job":"vm-start-5a5ad67dde31","status_url":"/tenant/jobs/vm-start-5a5ad67dde31"}
+
+### 14:11:56 after
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running
+container hosts:
+  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+nothing to delete (keep 0 empty per tenant)

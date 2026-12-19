@@ -6,26 +6,47 @@ plug-ins in /etc/lab/scheduler.d:
   firstfit     /etc/lab/scheduler.d/firstfit.sh
   spread       /etc/lab/scheduler.d/spread.sh
 
-### place --explain, 1024 MB, tenant-a (active)
-POLICY spread
-MODE active
-BUILTIN hv101
-PLUGIN /etc/lab/scheduler.d/spread.sh
-CHOICE hv101
-RANK hv101 58.4 mem=22 cpu=50 steal=85 psi=90 spread=66
-SKIP hub kit: booked_ram_441<1024
-SKIP hv102 kit: not_ready_seen_2771680s_ago
-SKIP hv103 kit: not_ready_seen_2771680s_ago
-PLACE hv101 plugin
+### 13:41:02 a guest in active mode: spread places it
+placing sched-active (tenant tenant-a, image cirros) on hub: 10.199.20.10/24, 52:54:01:4d:bc:f5, 192 MB, 1G, SSH port 46000
+xorriso 1.5.8 : RockRidge filesystem manipulator, libburnia project.
 
-### place --explain, 512 MB, tenant-a (active)
+guest sched-active (tenant tenant-a, cirros, 10.199.20.10/24) started on hub [kvm]
+login on the console: cirros / vdclab   (hubctl vm console sched-active)
+ssh from campus: ssh -p 46000 cirros@<lab PC's campus address>
+GUEST sched-active tenant=tenant-a mem=192 time=2026-12-18 06:41:02
 POLICY spread
 MODE active
-BUILTIN hv101
+BUILTIN hub
 PLUGIN /etc/lab/scheduler.d/spread.sh
-CHOICE hv101
-RANK hv101 66.1 mem=48 cpu=50 steal=85 psi=90 spread=66
-SKIP hub kit: booked_ram_441<512
-SKIP hv102 kit: not_ready_seen_2771680s_ago
-SKIP hv103 kit: not_ready_seen_2771680s_ago
-PLACE hv101 plugin
+CHOICE hub
+RANK hub 74.3 mem=64 cpu=50 steal=85 psi=90 spread=100
+RANK hv101 74.3 mem=64 cpu=50 steal=85 psi=90 spread=100
+RANK hv102 74.3 mem=64 cpu=50 steal=85 psi=90 spread=100
+PLACE hub plugin
+guest sched-active removed from hub
+
+### 13:41:09 sched log
+2026-12-18 06:40:54 sched-shadow tenant=tenant-a mem=192 policy=spread mode=shadow place=hub by=builtin plugin=hub builtin=hub
+2026-12-18 06:41:02 sched-active tenant=tenant-a mem=192 policy=spread mode=active place=hub by=plugin plugin=hub builtin=hub
+
+### 13:41:09 place --explain, 1024 MB, tenant-a
+POLICY spread
+MODE active
+BUILTIN hub
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hub
+RANK hub 61.7 mem=22 cpu=50 steal=85 psi=90 spread=100
+RANK hv101 61.7 mem=22 cpu=50 steal=85 psi=90 spread=100
+RANK hv102 61.7 mem=22 cpu=50 steal=85 psi=90 spread=100
+PLACE hub plugin
+
+### 13:41:10 place --explain, 512 MB, tenant-a
+POLICY spread
+MODE active
+BUILTIN hub
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hub
+RANK hub 69.5 mem=48 cpu=50 steal=85 psi=90 spread=100
+RANK hv101 69.5 mem=48 cpu=50 steal=85 psi=90 spread=100
+RANK hv102 69.5 mem=48 cpu=50 steal=85 psi=90 spread=100
+PLACE hub plugin

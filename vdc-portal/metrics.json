@@ -4,6 +4,18 @@
   "db": "state/meter.db",
   "metrics": [
     {
+      "name": "vm-hours",
+      "label": "VM-hours (metered, charged on the VM lines)",
+      "description": "each running VM, one per hour; priced at 0 because the kit meter already charges VM-hours at the machine type's price. A second, independent count of the same hours",
+      "source": "vm",
+      "value": "count",
+      "when": "running",
+      "kind": "gauge",
+      "per": "hour",
+      "unit": "VM-hour",
+      "price": 0.0
+    },
+    {
       "name": "disk",
       "label": "Disk, allocated",
       "description": "the machine type's disk, also while the VM is stopped",
@@ -37,6 +49,39 @@
       "price": 0.002
     },
     {
+      "name": "container-vcpu",
+      "label": "Container vCPU",
+      "description": "the vCPUs (--cpus) reserved by each running container of vdc-containers; the host VM is billed separately as VM-hours",
+      "source": "command",
+      "command": "VDC_CONTAINERS=http://127.0.0.1:8091 python3 ../vdc-containers/examples/containers.py cpus",
+      "kind": "gauge",
+      "per": "hour",
+      "unit": "vCPU-hour",
+      "price": 0.01
+    },
+    {
+      "name": "container-hours",
+      "label": "Container-hours",
+      "description": "each running container of vdc-containers, one per hour; priced at 0, containers are charged by container-vcpu",
+      "source": "command",
+      "command": "VDC_CONTAINERS=http://127.0.0.1:8091 python3 ../vdc-containers/examples/containers.py count",
+      "kind": "gauge",
+      "per": "hour",
+      "unit": "container-hour",
+      "price": 0.0
+    },
+    {
+      "name": "node-hours",
+      "label": "VM-hours per laptop (ledger)",
+      "description": "each tenant's running VMs per node; the VM column holds the node. Priced at 0: data for the contribution ledger (provider/billing/ledger.py)",
+      "source": "command",
+      "command": "python3 ../provider/billing/node_hours.py",
+      "kind": "gauge",
+      "per": "hour",
+      "unit": "VM-hour",
+      "price": 0.0
+    },
+    {
       "name": "accounts",
       "label": "Accounts",
       "description": "each user account of a tenant; a custom metric from examples/accounts.py",
@@ -53,7 +98,7 @@
       "label": "Network traffic",
       "description": "GB received and sent by each VM; a custom metric from the cluster's command line (examples/traffic.sh)",
       "source": "command",
-      "command": "sh examples/traffic.sh /path/to/vdc-cluster",
+      "command": "sh examples/traffic.sh ../vdc-cluster",
       "kind": "amount",
       "unit": "GB",
       "price": 0.05,

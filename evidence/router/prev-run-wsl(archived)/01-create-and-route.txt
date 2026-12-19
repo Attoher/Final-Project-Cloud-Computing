@@ -1,0 +1,22 @@
+### create demo: traefik/whoami, 2 replicas, campus port 47100
+13:15:46 replicas: adding demo-1, demo-2
+13:15:48 router demo-router: creating (2 replica(s) behind it)
+13:15:54 router demo-router on ctr-tenant-a-1, campus URL http://172.18.95.17:47100/
+app      demo
+url      http://172.18.95.17:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.100.20.10:20003
+replica  demo-1           ctr-tenant-a-1   ok  10.100.20.10:20001
+replica  demo-2           ctr-tenant-a-1   ok  10.100.20.10:20002
+spread   2 replica(s) on 1 host(s): ctr-tenant-a-1 2
+
+### 6 requests through the router: which replica answered
+X-Upstream: 10.100.20.10:20001
+X-Upstream: 10.100.20.10:20002
+X-Upstream: 10.100.20.10:20001
+X-Upstream: 10.100.20.10:20002
+X-Upstream: 10.100.20.10:20001
+X-Upstream: 10.100.20.10:20002
+
+### the control path needs the key
+status without key: HTTP 403
+PUT without key:    HTTP 403

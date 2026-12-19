@@ -7,8 +7,12 @@ Each phase is SECONDS:RATE (requests per second). Every second it writes the rat
 the errors and the mean latency, so the load test graph has the offered load next to the
 autoscaler's replicas (paasrouter.py autoscale --csv). For the final project's load test from a
 campus PC, `hey` or `ab` work too; this one keeps a steady rate per phase, which they don't.
+
+Each worker keeps its connection open between requests, as browsers and `hey` do. With
+--no-keepalive every request opens a new one: a container host tracks 8192 connections, each for
+about 2 minutes after it closed, so above some 68 new ones per second it starts dropping them.
 """
-import argparse, csv, queue, sys, threading, time, urllib.request
+import argparse, csv, http.client, queue, sys, threading, time, urllib.parse
 from datetime import datetime, timezone
 
 
@@ -18,22 +22,45 @@ def main():
     ap.add_argument("--phases", required=True, help="SECONDS:RATE,...")
     ap.add_argument("--csv")
     ap.add_argument("--workers", type=int, default=64)
+    ap.add_argument("--no-keepalive", action="store_true", help="a new connection for every request")
     a = ap.parse_args()
+    url = urllib.parse.urlsplit(a.url)
+    if url.scheme != "http" or not url.hostname:
+        ap.error("URL must be http://HOST[:PORT]/...")
+    path = (url.path or "/") + ("?" + url.query if url.query else "")
     phases = [tuple(map(float, p.split(":"))) for p in a.phases.split(",")]
 
     jobs, lock = queue.Queue(maxsize=a.workers * 4), threading.Lock()
     stats = {"ok": 0, "err": 0, "lat": 0.0}
 
+    def get(conn):
+        conn.request("GET", path, headers={"Connection": "close"} if a.no_keepalive else {})
+        r = conn.getresponse()
+        r.read()
+        return r.status < 400
+
     def worker():
+        conn = None
         while True:
             jobs.get()
             t = time.time()
-            try:
-                with urllib.request.urlopen(a.url, timeout=10) as r:
-                    r.read()
-                ok = True
-            except Exception:
-                ok = False
+            ok = False
+            for reused in ([True, False] if conn else [False]):
+                # the server may close an idle connection (an nginx reload does): then once more on
+                # a new one, as browsers do; a failure on a new connection is an error
+                try:
+                    if not reused:
+                        conn = http.client.HTTPConnection(url.hostname, url.port or 80, timeout=10)
+                    ok = get(conn)
+                    break
+                except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
+                    conn.close()
+                except Exception:                       # a timeout, a refused connection, ...
+                    conn.close()
+                    break
+            if not ok or a.no_keepalive:
+                conn.close()
+                conn = None
             with lock:
                 stats["ok" if ok else "err"] += 1
                 stats["lat"] += time.time() - t

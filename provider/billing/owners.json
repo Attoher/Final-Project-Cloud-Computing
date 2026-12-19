@@ -1,0 +1,10 @@
+{
+  "_comment": "Who owns which laptop (node) and which tenant, for provider/billing/ledger.py. Use names, not IP addresses. Nodes: ./cluster.sh hubctl nodes",
+  "nodes": {
+    "hv101": "<owner of hv101>",
+    "hv102": "<owner of hv102>"
+  },
+  "tenants": {
+    "tenant-a": "<owner of tenant-a>"
+  }
+}

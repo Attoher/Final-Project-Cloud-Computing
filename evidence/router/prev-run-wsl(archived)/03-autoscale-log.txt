@@ -1,0 +1,103 @@
+13:16:49 autoscale demo: 1..10 replicas, 20.0 requests/s each, every 10.0 s, csv evidence/router/autoscale.csv
+13:16:49 rate - req/s  replicas 2  wanted 2  hosts 1  
+13:16:59 rate 0.0 req/s  replicas 2  wanted 1  hosts 1  
+13:17:12 0.0 req/s for 2 rounds: scale down to 1
+13:17:13 replicas: removing demo-2 (router first, so no new request goes to them)
+13:17:14 router demo-router: 1 upstream(s) 10.100.20.10:20001
+13:17:16 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  down 2->1
+13:17:22 rate 1.3 req/s  replicas 1  wanted 1  hosts 1  
+13:17:32 rate 15.0 req/s  replicas 1  wanted 1  hosts 1  
+13:17:45 rate 13.0 req/s  replicas 1  wanted 1  hosts 1  
+13:17:55 rate 15.0 req/s  replicas 1  wanted 1  hosts 1  
+13:18:05 rate 15.0 req/s  replicas 1  wanted 1  hosts 1  
+13:18:17 rate 12.9 req/s  replicas 1  wanted 1  hosts 1  
+13:18:25 37.1 req/s > 1 x 20.0: scale up to 2
+13:18:25 replicas: adding demo-2
+13:18:29 router demo-router: 2 upstream(s) 10.100.20.10:20001 10.100.20.10:20002
+13:18:29 rate 37.1 req/s  replicas 2  wanted 2  hosts 1  up 1->2
+13:18:35 70.0 req/s > 2 x 20.0: scale up to 4
+13:18:35 replicas: adding demo-3, demo-4
+13:18:40 router demo-router: 4 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005
+13:18:40 rate 70.0 req/s  replicas 4  wanted 4  hosts 1  up 2->4
+13:18:45 rate 70.1 req/s  replicas 4  wanted 4  hosts 1  
+13:18:57 rate 59.7 req/s  replicas 4  wanted 3  hosts 1  
+13:19:07 rate 69.9 req/s  replicas 4  wanted 4  hosts 1  
+13:19:17 rate 70.0 req/s  replicas 4  wanted 4  hosts 1  
+13:19:30 95.5 req/s > 4 x 20.0: scale up to 5
+13:19:31 replicas: adding demo-5
+13:19:35 router demo-router: 5 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006
+13:19:35 rate 95.5 req/s  replicas 5  wanted 5  hosts 1  up 4->5
+13:19:40 149.9 req/s > 5 x 20.0: scale up to 8
+13:19:40 replicas: adding demo-6, demo-7, demo-8
+13:21:22 router demo-router: 5 upstream(s) 10.100.20.10:20004 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007 10.100.20.11:20000
+13:21:22 rate 149.9 req/s  replicas 8  wanted 8  hosts 2  up 5->8
+13:21:32 a replica does not answer (round 1)
+13:21:32 rate 68.3 req/s  replicas 8  wanted 4  hosts 2  
+13:21:40 a replica does not answer (round 2)
+13:21:42 demo: everything answers, nothing to heal
+13:21:42 rate - req/s  replicas 8  wanted 5  hosts 2  
+13:21:47 rate 88.6 req/s  replicas 8  wanted 5  hosts 2  
+13:21:53 166.4 req/s > 8 x 20.0: scale up to 9
+13:21:54 replicas: adding demo-9
+13:21:58 router demo-router: 9 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007 10.100.20.11:20000 10.100.20.11:20001
+13:21:58 rate 166.4 req/s  replicas 9  wanted 9  hosts 2  up 8->9
+13:22:03 rate 72.2 req/s  replicas 9  wanted 4  hosts 2  
+13:22:29 router does not answer (round 1)
+13:22:29 rate - req/s  replicas 9  wanted -  hosts 2  
+13:22:43 router does not answer (round 2)
+13:22:47 demo: everything answers, nothing to heal
+13:22:47 rate - req/s  replicas 9  wanted -  hosts 2  
+13:22:48 rate - req/s  replicas 9  wanted 9  hosts 2  
+13:23:01 rate 36.3 req/s  replicas 9  wanted 2  hosts 2  
+13:23:11 9.9 req/s for 2 rounds: scale down to 8
+13:23:12 replicas: removing demo-9 (router first, so no new request goes to them)
+13:23:13 router demo-router: 8 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007 10.100.20.11:20000
+13:23:18 rate 9.9 req/s  replicas 8  wanted 1  hosts 2  down 9->8
+13:23:21 rate 10.2 req/s  replicas 8  wanted 1  hosts 2  
+13:23:34 4.0 req/s for 2 rounds: scale down to 7
+13:23:34 replicas: removing demo-8 (router first, so no new request goes to them)
+13:23:36 router demo-router: 7 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008 10.100.20.10:20007
+13:23:38 container host ctr-tenant-a-2 is empty: deleting it
+13:23:46 rate 4.0 req/s  replicas 7  wanted 1  hosts 1  down 8->7
+13:23:47 rate 0.1 req/s  replicas 7  wanted 1  hosts 1  
+13:23:57 0.0 req/s for 2 rounds: scale down to 6
+13:23:57 replicas: removing demo-7 (router first, so no new request goes to them)
+13:23:59 router demo-router: 6 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006 10.100.20.10:20008
+13:24:01 rate 0.0 req/s  replicas 6  wanted 1  hosts 1  down 7->6
+13:24:09 rate 0.1 req/s  replicas 6  wanted 1  hosts 1  
+13:24:19 0.0 req/s for 2 rounds: scale down to 5
+13:24:20 replicas: removing demo-6 (router first, so no new request goes to them)
+13:24:22 router demo-router: 5 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005 10.100.20.10:20006
+13:24:24 rate 0.0 req/s  replicas 5  wanted 1  hosts 1  down 6->5
+13:24:29 rate 0.1 req/s  replicas 5  wanted 1  hosts 1  
+13:24:42 0.0 req/s for 2 rounds: scale down to 4
+13:24:43 replicas: removing demo-5 (router first, so no new request goes to them)
+13:24:44 router demo-router: 4 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004 10.100.20.10:20005
+13:24:46 rate 0.0 req/s  replicas 4  wanted 1  hosts 1  down 5->4
+13:24:52 rate 0.1 req/s  replicas 4  wanted 1  hosts 1  
+13:25:02 0.0 req/s for 2 rounds: scale down to 3
+13:25:03 replicas: removing demo-4 (router first, so no new request goes to them)
+13:25:04 router demo-router: 3 upstream(s) 10.100.20.10:20001 10.100.20.10:20002 10.100.20.10:20004
+13:25:06 rate 0.0 req/s  replicas 3  wanted 1  hosts 1  down 4->3
+13:25:12 rate 0.1 req/s  replicas 3  wanted 1  hosts 1  
+13:25:22 0.0 req/s for 2 rounds: scale down to 2
+13:25:23 replicas: removing demo-3 (router first, so no new request goes to them)
+13:25:24 router demo-router: 2 upstream(s) 10.100.20.10:20001 10.100.20.10:20002
+13:25:26 rate 0.0 req/s  replicas 2  wanted 1  hosts 1  down 3->2
+13:25:34 rate 0.1 req/s  replicas 2  wanted 1  hosts 1  
+13:25:44 0.0 req/s for 2 rounds: scale down to 1
+13:25:45 replicas: removing demo-2 (router first, so no new request goes to them)
+13:25:47 router demo-router: 1 upstream(s) 10.100.20.10:20001
+13:25:49 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  down 2->1
+13:25:54 rate 0.1 req/s  replicas 1  wanted 1  hosts 1  
+13:26:07 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:26:17 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:26:27 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:26:37 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:26:48 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:26:58 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:27:08 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:27:20 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:27:30 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:27:40 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
+13:27:53 rate 0.0 req/s  replicas 1  wanted 1  hosts 1  
