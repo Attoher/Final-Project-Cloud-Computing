@@ -55,6 +55,12 @@ The tests behind the evidence are in `paas/router/tests/`, one script per eviden
 - The campus port is fixed (`POST /tenant/ports` with `campus_port`), so a router recreated on
   another host keeps the same URL.
 
+## CLI naming boundary
+
+The tenant CLI in `paas.py` names replicas `<app>`, `<app>-r2`, and so on. This router uses
+`<app>-1`, `<app>-2`, and `<app>-router`. Keep these namespaces separate: do not let both tools
+manage the same app name unless an explicit integration is designed.
+
 Why HTTP and not the add-on's `exec`: in vdc-host, `exec` only accepts a one-word command (its
 argument check, `need $# 3`, compares the wrong way round, so `exec NAME nginx -s reload` fails
 with `vdc-host: 3`), and it goes over SSH, which timed out on a busy host. The kit is not ours to

@@ -11,9 +11,9 @@ Do not reuse a token from a previous run or save it in the repository.
 
 ## CaaS host or container failure
 
-1. Run `python3 paas/paas.py info --json`.
-2. Inspect `python3 paas/paas.py history --json`.
-3. Check the specific container logs with `python3 paas/paas.py logs <name> --json`.
+1. Run `python3 paas/paas.py info`.
+2. Inspect `python3 paas/paas.py history`.
+3. Check the specific container logs with `python3 paas/paas.py logs <name>`.
 4. For a PaaS router app, run `paas/router/paasrouter.py status <app>` and `heal <app>`.
 
 Lost container-host recovery and the runner runbook are already described in

@@ -93,19 +93,30 @@ jobs:
 
   staging:
     needs: build
-    # Staging can run on the feature branch, but the CLI deploy remains a placeholder.
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/paas-infra-pipeline' && needs.build.outputs.image != ''
     runs-on: [self-hosted, vdc]
     environment: staging
     steps:
       - uses: actions/checkout@v4
-      - name: Final PaaS CLI contract not yet connected
+      - name: Deploy to staging with the tenant PaaS CLI
         env:
+          PAAS_APP: ${{ vars.PAAS_STAGING_APP }}
           PAAS_IMAGE: ${{ needs.build.outputs.image }}
-          PAAS_PREVIOUS_IMAGE: ${{ needs.build.outputs.previous_image }}
+          PAAS_ALLOW_NEW_HOSTS: ${{ vars.PAAS_STAGING_ALLOW_NEW_HOSTS }}
+          VDC_API_URL: ${{ vars.VDC_API_URL || vars.VDC_API }}
+          VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL || vars.VDC_CONTAINERS }}
+          VDC_USER: ${{ secrets.VDC_USER }}
+          VDC_PASS: ${{ secrets.VDC_PASS }}
         run: |
-          echo "::notice::Staging deploy awaits the confirmed Rahman CLI contract."
-          test -n "${{ needs.build.outputs.image }}"
+          test -n "$PAAS_APP" || { echo "::error::Set the PAAS_STAGING_APP repository variable."; exit 1; }
+          test -n "$PAAS_IMAGE" || { echo "::error::No image was built."; exit 1; }
+          test -n "$VDC_API_URL" || { echo "::error::Set VDC_API_URL or VDC_API."; exit 1; }
+          test -n "$VDC_CAAS_URL" || { echo "::error::Set VDC_CAAS_URL or VDC_CONTAINERS."; exit 1; }
+          set -- deploy --app "$PAAS_APP" --image "$PAAS_IMAGE"
+          if [ "$PAAS_ALLOW_NEW_HOSTS" = "true" ]; then
+            set -- "$@" --allow-new-hosts
+          fi
+          python3 paas/cli_adapter.py "$@"
 
   production:
     needs: staging
@@ -114,6 +125,6 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - name: Final PaaS CLI contract not yet connected
+      - name: Production deployment is intentionally disabled
         run: |
-          echo "::notice::Production deploy, rollback, and smoke test await the confirmed Rahman CLI contract."
+          echo "::notice::Configure and approve a production release path before enabling deployment."

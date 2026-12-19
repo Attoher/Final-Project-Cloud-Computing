@@ -12,6 +12,10 @@ export VDC_USER=<tenant-user>
 export VDC_PASS=<tenant-password>
 ```
 
+The final CLI also accepts `VDC_API_URL` and `VDC_CAAS_URL`; these take precedence over the
+repository-compatible `VDC_API` and `VDC_CONTAINERS` names. `VDC_JOB_TIMEOUT` optionally sets
+the job wait limit in seconds.
+
 `VDC_PASS` must come from an environment, secret store, or prompt. Never commit it.
 
 For the full PaaS router CLI, the setup runbook also supports `VDC_URL` and `VDC_ROUTER_VIA`.
@@ -22,17 +26,26 @@ The router implementation authenticates against the portal/API and is documented
 
 ```bash
 python3 paas/paas.py list --json
-python3 paas/paas.py deploy demo nginx:alpine --package small --env KEY=VALUE --json
-python3 paas/paas.py scale demo --replicas 3 --json
-python3 paas/paas.py logs demo --json
-python3 paas/paas.py delete demo --yes --json
-python3 paas/paas.py info --json
-python3 paas/paas.py history --json
+python3 paas/paas.py deploy demo nginx:alpine --package small --env KEY=VALUE
+python3 paas/paas.py scale demo --replicas 3
+python3 paas/paas.py logs demo
+python3 paas/paas.py delete demo --yes
+python3 paas/paas.py info
+python3 paas/paas.py history
 ```
 
 All automation commands return process status `0` on success and a non-zero status on login,
-HTTP, timeout, or job failure. `--json` returns a single JSON result and skips destructive
-confirmation for `delete`.
+HTTP, timeout, or job failure. The `--json` option is supported only by `list` and excludes
+environment values; `info` and `history` print JSON data by default. Destructive commands require
+explicit `--yes` in non-interactive use. The pipeline adapter invokes the CLI without a shell,
+requires explicit app/image values, and does not invent a deployment URL.
+
+The staging workflow requires repository variable `PAAS_STAGING_APP`; creating new container
+hosts is disabled unless `PAAS_STAGING_ALLOW_NEW_HOSTS` is explicitly set to `true`. Configure
+the API URLs as repository variables and credentials as protected secrets. A feature-branch
+deploy still targets the tenant selected by those values; it is not an isolated environment.
+The image pushed to GHCR must also be pullable by the CaaS hosts (for example, public or covered
+by provider-side registry credentials); the tenant CLI does not configure registry credentials.
 
 ## Health check
 

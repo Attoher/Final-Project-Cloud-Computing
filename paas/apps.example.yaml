@@ -1,9 +1,8 @@
-# Configure names and registries here. Rahman CLI syntax is not assumed.
+# Reference only: workflows read GitHub repository variables, not this file.
 staging:
-  app_name: staging-app
+  app_name_variable: PAAS_STAGING_APP
+  allow_new_hosts_variable: PAAS_STAGING_ALLOW_NEW_HOSTS
   registry: ghcr.io
-  image_variable: PAAS_IMAGE
 production:
-  app_name: production-app
+  app_name_variable: PAAS_PRODUCTION_APP
   registry: ghcr.io
-  image_variable: PAAS_IMAGE
