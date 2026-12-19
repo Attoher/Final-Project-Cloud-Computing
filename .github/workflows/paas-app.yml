@@ -2,7 +2,7 @@ name: paas-app
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
     paths:
       - ".github/workflows/paas-app.yml"
       - "paas/**"
@@ -109,7 +109,7 @@ jobs:
 
   production:
     needs: staging
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: [self-hosted, vdc]
     environment: production
     steps:

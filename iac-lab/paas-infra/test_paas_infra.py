@@ -25,7 +25,7 @@ class PaaSInfraTest(unittest.TestCase):
                 self.assertTrue(expected_paths.issubset(set(triggers["push"]["paths"])))
                 self.assertEqual(
                     triggers["pull_request"]["branches"],
-                    ["main"],
+                    ["master"],
                 )
                 self.assertTrue(expected_paths.issubset(set(triggers["pull_request"]["paths"])))
 
@@ -47,7 +47,7 @@ class PaaSInfraTest(unittest.TestCase):
         with open(os.path.join(root, ".github", "workflows", "paas-app.yml")) as stream:
             workflow = yaml.load(stream, Loader=yaml.BaseLoader)
         self.assertIn("refs/heads/feature/paas-infra-pipeline", workflow["jobs"]["staging"]["if"])
-        self.assertIn("refs/heads/main", workflow["jobs"]["production"]["if"])
+        self.assertIn("refs/heads/master", workflow["jobs"]["production"]["if"])
         self.assertNotIn(
             "refs/heads/feature/paas-infra-pipeline",
             workflow["jobs"]["production"]["if"],

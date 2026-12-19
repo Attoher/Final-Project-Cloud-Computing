@@ -2,7 +2,7 @@ name: paas
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
     paths:
       - ".github/workflows/paas.yml"
       - ".github/workflows/paas-infra.yml"

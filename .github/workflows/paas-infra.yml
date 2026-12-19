@@ -2,7 +2,7 @@ name: paas-infra
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
     paths:
       - ".github/workflows/paas-infra.yml"
       - "iac-lab/paas-infra/**"
