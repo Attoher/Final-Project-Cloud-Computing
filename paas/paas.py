@@ -493,6 +493,13 @@ def cleanup_host(api, args):
     print("Host error dibersihkan.")
 
 
+def api_urls():
+    return (
+        os.environ.get("VDC_API_URL") or os.environ.get("VDC_API") or "http://127.0.0.1:36100",
+        os.environ.get("VDC_CAAS_URL") or os.environ.get("VDC_CONTAINERS") or "http://127.0.0.1:8091",
+    )
+
+
 def make_parser():
     parser = argparse.ArgumentParser(description="PaaS CLI VDC (tenant)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -540,8 +547,8 @@ def main(argv=None):
         timeout = int(os.environ.get("VDC_JOB_TIMEOUT", "1200"))
         if timeout < 1:
             raise PaasError("VDC_JOB_TIMEOUT harus positif.")
-        api = API(os.environ.get("VDC_API_URL", "http://127.0.0.1:36100"),
-                  os.environ.get("VDC_CAAS_URL", "http://127.0.0.1:8091"), timeout)
+        cloud_url, caas_url = api_urls()
+        api = API(cloud_url, caas_url, timeout)
         api.login(args.non_interactive)
         actions = {"deploy": deploy, "scale": scale_app, "env": env_command,
                    "delete": delete_command, "cleanup-host": cleanup_host}

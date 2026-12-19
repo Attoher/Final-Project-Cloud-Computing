@@ -14,6 +14,11 @@ packer_cache/
 *.qcow2
 *.iso
 
+# PaaS runtime credentials and generated state
+.secrets/
+.vdc-secrets/
+paas/state/
+
 # --- logs ---
 logs/
 

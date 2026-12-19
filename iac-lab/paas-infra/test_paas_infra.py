@@ -1,0 +1,110 @@
+import os
+import unittest
+
+import yaml
+
+
+HERE = os.path.dirname(__file__)
+
+
+class PaaSInfraTest(unittest.TestCase):
+    def test_paas_workflows_only_push_on_feature_and_pr_into_main(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        workflows = {
+            "paas-infra.yml": {"iac-lab/paas-infra/**"},
+            "paas.yml": {"paas/**"},
+            "paas-app.yml": {"Dockerfile", "src/**", "app/**"},
+        }
+        for filename, expected_paths in workflows.items():
+            path = os.path.join(root, ".github", "workflows", filename)
+            with self.subTest(workflow=filename), open(path) as stream:
+                workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+                triggers = workflow["on"]
+                self.assertEqual(triggers["push"]["branches"], ["feature/paas-infra-pipeline"])
+                self.assertNotIn("main", triggers["push"]["branches"])
+                self.assertTrue(expected_paths.issubset(set(triggers["push"]["paths"])))
+                self.assertEqual(
+                    triggers["pull_request"]["branches"],
+                    ["master"],
+                )
+                self.assertTrue(expected_paths.issubset(set(triggers["pull_request"]["paths"])))
+
+    def test_infrastructure_apply_is_manual_by_default(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        path = os.path.join(root, ".github", "workflows", "paas-infra.yml")
+        with open(path) as stream:
+            workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+        apply_condition = workflow["jobs"]["apply"]["if"]
+        self.assertIn("refs/heads/feature/paas-infra-pipeline", apply_condition)
+        self.assertIn("PAAS_ALLOW_AUTOMATIC_APPLY == 'true'", apply_condition)
+        self.assertIn("workflow_dispatch", apply_condition)
+        self.assertIn("github.ref == 'refs/heads/feature/paas-infra-pipeline'", apply_condition)
+        self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["action"]["default"], "drift")
+        self.assertIn("inputs.confirm_destroy == 'destroy'", workflow["jobs"]["destroy"]["if"])
+
+    def test_feature_push_runs_staging_job(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        with open(os.path.join(root, ".github", "workflows", "paas-app.yml")) as stream:
+            workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+        self.assertIn("refs/heads/feature/paas-infra-pipeline", workflow["jobs"]["staging"]["if"])
+        self.assertIn("refs/heads/master", workflow["jobs"]["production"]["if"])
+        self.assertNotIn(
+            "refs/heads/feature/paas-infra-pipeline",
+            workflow["jobs"]["production"]["if"],
+        )
+
+    def test_bootstrap_playbook_creates_and_verifies_a_caas_container(self):
+        with open(os.path.join(HERE, "site.yml")) as stream:
+            playbook = yaml.safe_load(stream)
+        tasks = playbook[0]["tasks"]
+        create = next(task for task in tasks if task["name"].startswith("Create the bootstrap container"))
+        self.assertEqual(create["ansible.builtin.uri"]["method"], "POST")
+        self.assertEqual(create["ansible.builtin.uri"]["url"], "{{ caas_api }}/addon/containers")
+        self.assertEqual(create["ansible.builtin.uri"]["status_code"], 202)
+        self.assertIn("Wait for bootstrap container creation job", [task["name"] for task in tasks])
+        self.assertIn("Confirm bootstrap container is running", [task["name"] for task in tasks])
+
+    def test_smoke_playbook_checks_the_actual_app_http_response(self):
+        with open(os.path.join(HERE, "smoke.yml")) as stream:
+            playbook = yaml.safe_load(stream)
+        tasks = playbook[0]["tasks"]
+        request = next(task for task in tasks if task["name"] == "Request the real app endpoint from the runner")
+        self.assertIn("paas_runtime.address", request["ansible.builtin.uri"]["url"])
+        self.assertEqual(request["ansible.builtin.uri"]["status_code"], 200)
+
+    def test_destroy_playbook_removes_the_managed_container_and_empty_hosts(self):
+        with open(os.path.join(HERE, "destroy.yml")) as stream:
+            playbook = yaml.safe_load(stream)
+        names = [task["name"] for task in playbook[0]["tasks"]]
+        self.assertIn("Delete the bootstrap container", names)
+        self.assertIn("Delete empty hosts in the dedicated PaaS tenant", names)
+
+    def test_manifest_has_no_vms_or_imperative_scripts(self):
+        with open(os.path.join(HERE, "tenant.yaml")) as stream:
+            manifest = yaml.safe_load(stream)
+        self.assertEqual(manifest["vms"], [])
+        self.assertIn("~/.ssh/id_ed25519.pub", manifest["keys"])
+
+    def test_destroy_requires_explicit_environment_guard(self):
+        with open(os.path.join(HERE, "destroy.yml")) as stream:
+            text = stream.read()
+        self.assertIn("PAAS_DESTROY_APPROVED", text)
+        self.assertIn("== 'yes'", text)
+
+    def test_workflow_has_idempotency_and_fork_guards(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        with open(os.path.join(root, ".github", "workflows", "paas-infra.yml")) as stream:
+            text = stream.read()
+        self.assertIn("head.repo.full_name == github.repository", text)
+        self.assertIn("changed=[1-9]", text)
+        self.assertIn("vdc.py plan", text)
+
+    def test_operator_and_preflight_exist(self):
+        self.assertTrue(os.path.isfile(os.path.join(HERE, "operator.sh")))
+        self.assertTrue(os.path.isfile(os.path.join(HERE, "preflight.sh")))
+        self.assertTrue(os.access(os.path.join(HERE, "operator.sh"), os.X_OK))
+        self.assertTrue(os.access(os.path.join(HERE, "preflight.sh"), os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,150 @@
+- name: Provision the PaaS bootstrap app through Cloud and CaaS APIs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cloud_api: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}"
+    caas_api: "{{ lookup('env', 'VDC_CONTAINERS') | regex_replace('/$', '') }}"
+    paas_prefix: "{{ lookup('env', 'VDC_PREFIX') }}"
+    paas_name: "{{ lookup('env', 'PAAS_BOOTSTRAP_NAME') | default(paas_prefix ~ 'paas-smoke', true) }}"
+    paas_image: "{{ lookup('env', 'PAAS_BOOTSTRAP_IMAGE') | default('traefik/whoami:v1.10.1', true) }}"
+    paas_port: "{{ lookup('env', 'PAAS_BOOTSTRAP_PORT') | default('80', true) | int }}"
+    paas_mem_mb: "{{ lookup('env', 'PAAS_BOOTSTRAP_MEM_MB') | default('64', true) | int }}"
+    paas_cpus: "{{ lookup('env', 'PAAS_BOOTSTRAP_CPUS') | default('0.25', true) | float }}"
+  tasks:
+    - name: Require PaaS API environment
+      ansible.builtin.assert:
+        that:
+          - cloud_api | length > 0
+          - caas_api | length > 0
+          - lookup('env', 'VDC_USER') | length > 0
+          - lookup('env', 'VDC_PASS') | length > 0
+          - paas_name is match('^[a-z][a-z0-9-]{0,30}$')
+          - paas_mem_mb >= 32
+          - paas_cpus >= 0.1
+          - paas_port >= 1
+          - paas_port <= 65535
+        fail_msg: "PaaS API settings or bootstrap container configuration are invalid"
+      no_log: true
+
+    - name: Login and obtain a fresh tenant token
+      ansible.builtin.uri:
+        url: "{{ cloud_api }}/auth/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          username: "{{ lookup('env', 'VDC_USER') }}"
+          password: "{{ lookup('env', 'VDC_PASS') }}"
+        status_code: 200
+      register: login
+      changed_when: false
+      no_log: true
+      check_mode: false
+
+    - name: Read current tenant containers
+      ansible.builtin.uri:
+        url: "{{ caas_api }}/addon/containers?state=true"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: containers_before
+      changed_when: false
+      no_log: true
+      check_mode: false
+
+    - name: Find the managed bootstrap container
+      ansible.builtin.set_fact:
+        paas_existing: >-
+          {{ (containers_before.json | selectattr('name', 'equalto', paas_name) | list | first)
+             | default({}) }}
+      no_log: true
+
+    - name: Refuse to adopt a container with a different desired configuration
+      ansible.builtin.assert:
+        that:
+          - paas_existing.image == paas_image
+          - paas_existing.mem_mb | int == paas_mem_mb
+          - paas_existing.cpus | float == paas_cpus
+          - paas_existing.expose == 'internal'
+          - paas_existing.ports | length == 1
+          - paas_existing.ports[0].port | int == paas_port
+          - paas_existing.status == 'running'
+        fail_msg: >-
+          Container {{ paas_name }} already exists with a different configuration or is not
+          running. Inspect its CaaS status and remove it explicitly before retrying.
+      when: paas_existing | length > 0
+      no_log: true
+
+    - name: Report the initial container creation in Ansible check mode
+      ansible.builtin.debug:
+        msg: "Would create {{ paas_name }} from {{ paas_image }} ({{ paas_mem_mb }} MB)"
+      changed_when: true
+      when:
+        - ansible_check_mode
+        - paas_existing | length == 0
+
+    - name: Create the bootstrap container and its first CaaS host when missing
+      ansible.builtin.uri:
+        url: "{{ caas_api }}/addon/containers"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        body_format: json
+        body:
+          name: "{{ paas_name }}"
+          image: "{{ paas_image }}"
+          cpus: "{{ paas_cpus }}"
+          mem_mb: "{{ paas_mem_mb }}"
+          ports:
+            - "{{ paas_port }}"
+          expose: internal
+        status_code: 202
+      register: create_container
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - paas_existing | length == 0
+      no_log: true
+
+    - name: Wait for bootstrap container creation job
+      ansible.builtin.uri:
+        url: "{{ caas_api }}{{ create_container.json.status_url }}"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: container_job
+      until: container_job.json.state in ['finished', 'failed', 'unknown']
+      retries: 180
+      delay: 5
+      failed_when: container_job.json.state != 'finished'
+      when:
+        - not ansible_check_mode
+        - create_container is changed
+      no_log: true
+
+    - name: Read bootstrap container runtime state
+      ansible.builtin.uri:
+        url: "{{ caas_api }}/addon/containers?state=true"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: containers_after
+      changed_when: false
+      when: not ansible_check_mode
+      no_log: true
+      check_mode: false
+
+    - name: Confirm bootstrap container is running
+      ansible.builtin.assert:
+        that:
+          - paas_runtime.status == 'running'
+          - paas_runtime.state == 'running'
+          - paas_runtime.address | length > 0
+          - paas_runtime.ports | length == 1
+        fail_msg: "PaaS bootstrap container {{ paas_name }} was created but is not running"
+      vars:
+        paas_runtime: >-
+          {{ containers_after.json | selectattr('name', 'equalto', paas_name) | list | first
+             | default({}) }}
+      when: not ansible_check_mode
+      no_log: true

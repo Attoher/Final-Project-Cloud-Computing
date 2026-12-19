@@ -1,0 +1,61 @@
+name: paas
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - ".github/workflows/paas.yml"
+      - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
+  push:
+    branches: [feature/paas-infra-pipeline]
+    paths:
+      - ".github/workflows/paas.yml"
+      - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paas-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile PaaS Python
+        run: python3 -m compileall -q paas
+      - name: Run PaaS unit tests
+        run: |
+          python3 -m unittest paas/test_paas.py
+          python3 -m unittest paas/router/test_paasrouter.py
+          python3 -m unittest paas/test_cli_adapter.py
+          python3 -m unittest iac-lab/paas-infra/test_paas_infra.py
+
+  health:
+    needs: test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, vdc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify PaaS control plane
+        env:
+          VDC_API: ${{ vars.VDC_API }}
+          VDC_CONTAINERS: ${{ vars.VDC_CONTAINERS }}
+          VDC_USER: ${{ secrets.VDC_USER }}
+          VDC_PASS: ${{ secrets.VDC_PASS }}
+        run: python3 paas/healthcheck.py

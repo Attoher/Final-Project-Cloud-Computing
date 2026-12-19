@@ -1,0 +1,78 @@
+import os
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, os.path.dirname(__file__))
+from cli_adapter import CliCommandError, RahmanCliAdapter
+
+
+class AdapterContractTest(unittest.TestCase):
+    def setUp(self):
+        self.runner = Mock(return_value=type("Result", (), {
+            "returncode": 0, "stdout": "[]"
+        })())
+        self.adapter = RahmanCliAdapter(executable="python3", runner=self.runner)
+
+    def test_deploy_uses_argument_array_and_explicit_non_interactive_mode(self):
+        result = self.adapter.deploy(
+            "demo", "registry/image:sha", allow_new_hosts=True
+        )
+        command = self.runner.call_args.args[0]
+
+        self.assertIn("deploy", command)
+        self.assertIn("demo", command)
+        self.assertIn("registry/image:sha", command)
+        self.assertIn("--non-interactive", command)
+        self.assertIn("--allow-new-hosts", command)
+        self.assertEqual(self.runner.call_args.kwargs["check"], False)
+        self.assertEqual(result.status, "succeeded")
+        self.assertIsNone(getattr(result, "url", None))
+
+    def test_deploy_requires_app_and_image(self):
+        with self.assertRaises(ValueError):
+            self.adapter.deploy("demo", "")
+        self.runner.assert_not_called()
+
+    def test_nonzero_cli_exit_is_reported(self):
+        self.runner.return_value.returncode = 1
+        with self.assertRaisesRegex(CliCommandError, "status 1"):
+            self.adapter.deploy("demo", "registry/image:sha")
+
+    def test_delete_requires_explicit_confirmation(self):
+        self.adapter.delete("demo")
+        command = self.runner.call_args.args[0]
+        self.assertNotIn("--yes", command)
+
+        self.adapter.delete("demo", yes=True)
+        command = self.runner.call_args.args[0]
+        self.assertIn("--yes", command)
+
+    def test_list_parses_machine_readable_output(self):
+        self.assertEqual(self.adapter.list(), [])
+        self.assertIn("--json", self.runner.call_args.args[0])
+
+    def test_list_rejects_unexpected_json_shape(self):
+        self.runner.return_value.stdout = '{"name":"demo"}'
+        with self.assertRaisesRegex(CliCommandError, "unexpected list format"):
+            self.adapter.list()
+
+    def test_status_matches_only_the_app_and_numbered_replicas(self):
+        self.runner.return_value.stdout = (
+            '[{"name":"demo"},{"name":"demo-r2"},{"name":"demo-rx"},'
+            '{"name":"demo-other"}]'
+        )
+        self.assertEqual(
+            [row["name"] for row in self.adapter.status("demo")],
+            ["demo", "demo-r2"],
+        )
+
+    def test_rollback_deploys_the_previous_image(self):
+        result = self.adapter.rollback("demo", "registry/image:previous")
+        command = self.runner.call_args.args[0]
+        self.assertIn("registry/image:previous", command)
+        self.assertEqual(result.image, "registry/image:previous")
+
+
+if __name__ == "__main__":
+    unittest.main()

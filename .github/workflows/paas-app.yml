@@ -1,0 +1,130 @@
+name: paas-app
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - ".github/workflows/paas-app.yml"
+      - "paas/**"
+      - "Dockerfile"
+      - "app/**"
+      - "src/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "requirements*.txt"
+  push:
+    branches: [feature/paas-infra-pipeline]
+    paths:
+      - ".github/workflows/paas-app.yml"
+      - "paas/**"
+      - "Dockerfile"
+      - "app/**"
+      - "src/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "requirements*.txt"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        run: |
+          python3 -m compileall -q paas
+          python3 -m unittest paas/test_paas.py
+          python3 -m unittest paas/router/test_paasrouter.py
+          python3 -m unittest paas/test_cli_adapter.py
+          python3 -m unittest iac-lab/paas-infra/test_paas_infra.py
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      previous_image: ${{ steps.image.outputs.previous_image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require application Dockerfile
+        id: dockerfile
+        run: |
+          if test -f Dockerfile; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Dockerfile in this repository; deployment build is a skeleton."
+          fi
+      - name: Compute commit-SHA image
+        id: image
+        if: steps.dockerfile.outputs.available == 'true'
+        run: |
+          echo "image=${REGISTRY}/${IMAGE_NAME,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          previous_sha=$(git rev-parse HEAD^ 2>/dev/null || true)
+          if [ -n "$previous_sha" ]; then
+            echo "previous_image=${REGISTRY}/${IMAGE_NAME,,}:${previous_sha}" >> "$GITHUB_OUTPUT"
+          else
+            echo "previous_image=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request' && steps.dockerfile.outputs.available == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        if: github.event_name != 'pull_request' && steps.dockerfile.outputs.available == 'true'
+        run: |
+          test -f Dockerfile
+          docker build -t "${{ steps.image.outputs.image }}" .
+          docker push "${{ steps.image.outputs.image }}"
+
+  staging:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/paas-infra-pipeline' && needs.build.outputs.image != ''
+    runs-on: [self-hosted, vdc]
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to staging with the tenant PaaS CLI
+        env:
+          PAAS_APP: ${{ vars.PAAS_STAGING_APP }}
+          PAAS_IMAGE: ${{ needs.build.outputs.image }}
+          PAAS_ALLOW_NEW_HOSTS: ${{ vars.PAAS_STAGING_ALLOW_NEW_HOSTS }}
+          VDC_API_URL: ${{ vars.VDC_API_URL || vars.VDC_API }}
+          VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL || vars.VDC_CONTAINERS }}
+          VDC_USER: ${{ secrets.VDC_USER }}
+          VDC_PASS: ${{ secrets.VDC_PASS }}
+        run: |
+          test -n "$PAAS_APP" || { echo "::error::Set the PAAS_STAGING_APP repository variable."; exit 1; }
+          test -n "$PAAS_IMAGE" || { echo "::error::No image was built."; exit 1; }
+          test -n "$VDC_API_URL" || { echo "::error::Set VDC_API_URL or VDC_API."; exit 1; }
+          test -n "$VDC_CAAS_URL" || { echo "::error::Set VDC_CAAS_URL or VDC_CONTAINERS."; exit 1; }
+          set -- deploy --app "$PAAS_APP" --image "$PAAS_IMAGE"
+          if [ "$PAAS_ALLOW_NEW_HOSTS" = "true" ]; then
+            set -- "$@" --allow-new-hosts
+          fi
+          python3 paas/cli_adapter.py "$@"
+
+  production:
+    needs: staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: [self-hosted, vdc]
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production deployment is intentionally disabled
+        run: |
+          echo "::notice::Configure and approve a production release path before enabling deployment."

@@ -1,0 +1,8 @@
+# Reference only: workflows read GitHub repository variables, not this file.
+staging:
+  app_name_variable: PAAS_STAGING_APP
+  allow_new_hosts_variable: PAAS_STAGING_ALLOW_NEW_HOSTS
+  registry: ghcr.io
+production:
+  app_name_variable: PAAS_PRODUCTION_APP
+  registry: ghcr.io
