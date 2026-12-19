@@ -1,1 +1,85 @@
-- import_playbook: site.yml
+- name: Smoke-test the PaaS bootstrap app
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    caas_api: "{{ lookup('env', 'VDC_CONTAINERS') | regex_replace('/$', '') }}"
+    paas_prefix: "{{ lookup('env', 'VDC_PREFIX') }}"
+    paas_name: "{{ lookup('env', 'PAAS_BOOTSTRAP_NAME') | default(paas_prefix ~ 'paas-smoke', true) }}"
+  tasks:
+    - name: Require API settings
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'VDC_API') | length > 0
+          - caas_api | length > 0
+          - lookup('env', 'VDC_USER') | length > 0
+          - lookup('env', 'VDC_PASS') | length > 0
+      no_log: true
+
+    - name: Login and obtain a fresh tenant token
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}/auth/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          username: "{{ lookup('env', 'VDC_USER') }}"
+          password: "{{ lookup('env', 'VDC_PASS') }}"
+        status_code: 200
+      register: login
+      changed_when: false
+      no_log: true
+
+    - name: Read CaaS container runtime state
+      ansible.builtin.uri:
+        url: "{{ caas_api }}/addon/containers?state=true"
+        headers:
+          Authorization: "Bearer {{ login.json.access_token }}"
+        status_code: 200
+      register: containers
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Find the managed bootstrap container
+      ansible.builtin.set_fact:
+        paas_runtime: >-
+          {{ containers.json | selectattr('name', 'equalto', paas_name) | list | first
+             | default({}) }}
+      no_log: true
+
+    - name: Require the managed bootstrap container
+      ansible.builtin.assert:
+        that:
+          - paas_runtime | length > 0
+        fail_msg: "PaaS bootstrap app {{ paas_name }} does not exist"
+      no_log: true
+
+    - name: Require a running bootstrap container with a published host port
+      ansible.builtin.assert:
+        that:
+          - paas_runtime.status == 'running'
+          - paas_runtime.state == 'running'
+          - paas_runtime.address | length > 0
+          - paas_runtime.ports | length == 1
+          - paas_runtime.ports[0].host_port | int > 0
+        fail_msg: "PaaS bootstrap app {{ paas_name }} is missing or not running"
+      no_log: true
+
+    - name: Request the real app endpoint from the runner
+      ansible.builtin.uri:
+        url: "http://{{ paas_runtime.address }}:{{ paas_runtime.ports[0].host_port }}/"
+        method: GET
+        status_code: 200
+        return_content: true
+      register: smoke
+      until: smoke.status | default(0) == 200
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Confirm the endpoint returned the expected app response
+      ansible.builtin.assert:
+        that:
+          - "'Hostname:' in smoke.content"
+        fail_msg: "PaaS bootstrap endpoint answered but returned an unexpected response"
+      changed_when: false

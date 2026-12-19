@@ -15,6 +15,7 @@ sudo apt-get update -q
 sudo apt-get install -y -q curl git openssh-client python3 python3-venv jq docker.io
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$(id -un)"
+sudo docker info >/dev/null
 
 VENV=${PAAS_CI_VENV:-$HOME/vdc-ci}
 if [ ! -x "$VENV/bin/ansible-playbook" ]; then
@@ -34,6 +35,7 @@ echo "PaaS runner setup complete"
 echo "SSH public key: $HOME/.ssh/id_ed25519.pub"
 echo "Ansible: $VENV/bin/ansible-playbook"
 echo "Docker: $(docker --version)"
+echo "Log out and back in once so the runner user receives Docker group membership."
 
 if [ -n "$repo_url" ] || [ -n "$registration_token" ]; then
   [ -n "$repo_url" ] && [ -n "$registration_token" ] || {
@@ -53,6 +55,7 @@ if [ -n "$repo_url" ] || [ -n "$registration_token" ]; then
     mkdir -p "$RUNNER_DIR"
     curl -fsSL "https://github.com/actions/runner/releases/download/$tag/actions-runner-linux-$runner_arch-${tag#v}.tar.gz" |
       tar xz -C "$RUNNER_DIR"
+    sudo "$RUNNER_DIR/bin/installdependencies.sh"
   fi
 
   cd "$RUNNER_DIR"

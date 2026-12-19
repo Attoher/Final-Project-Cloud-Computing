@@ -2,8 +2,27 @@ name: paas-infra
 
 on:
   pull_request:
-  push:
     branches: [main]
+    paths:
+      - ".github/workflows/paas-infra.yml"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
+      - "iac-lab/requirements.txt"
+      - "paas/healthcheck.py"
+      - "paas/runner/**"
+  push:
+    branches: [feature/paas-infra-pipeline]
+    paths:
+      - ".github/workflows/paas-infra.yml"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
+      - "iac-lab/requirements.txt"
+      - "paas/healthcheck.py"
+      - "paas/runner/**"
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
@@ -12,7 +31,12 @@ on:
         description: PaaS infrastructure action
         type: choice
         options: [apply, drift, destroy]
-        default: apply
+        default: drift
+      confirm_destroy:
+        description: Type destroy to confirm deleting resources from the configured tenant
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -29,6 +53,11 @@ env:
   VDC_PREFIX: ${{ vars.VDC_PREFIX }}
   VDC_SSH_HOST: ${{ vars.VDC_SSH_HOST }}
   VDC_SSH_DIRECT: ${{ vars.VDC_SSH_DIRECT }}
+  PAAS_BOOTSTRAP_NAME: ${{ vars.PAAS_BOOTSTRAP_NAME }}
+  PAAS_BOOTSTRAP_IMAGE: ${{ vars.PAAS_BOOTSTRAP_IMAGE }}
+  PAAS_BOOTSTRAP_PORT: ${{ vars.PAAS_BOOTSTRAP_PORT }}
+  PAAS_BOOTSTRAP_MEM_MB: ${{ vars.PAAS_BOOTSTRAP_MEM_MB }}
+  PAAS_BOOTSTRAP_CPUS: ${{ vars.PAAS_BOOTSTRAP_CPUS }}
 
 defaults:
   run:
@@ -45,7 +74,9 @@ jobs:
       - name: Install manifest dependencies
         run: |
           python3 -m pip install -q -r requirements.txt
-          python3 -m compileall -q paas-infra 2>/dev/null || true
+          python3 -m compileall -q paas-infra
+          python3 -m unittest paas-infra/test_paas_infra.py
+          python3 -m unittest paas-infra/test_paas_infra_integration.py
           python3 -m pip install -q ansible-core
           ansible-galaxy collection install -r ex3-db-web/declarative/requirements.yml
       - name: Validate YAML and Ansible syntax
@@ -73,6 +104,9 @@ jobs:
           test -n "$VDC_API"
           test -n "$VDC_USER"
           test -n "$VDC_PASS"
+          test -n "$VDC_CONTAINERS"
+      - name: PaaS connectivity preflight
+        run: paas-infra/preflight.sh
       - name: VDC plan
         run: python3 vdc.py plan -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-plan.txt"
       - name: Ansible plan
@@ -86,13 +120,20 @@ jobs:
           if-no-files-found: ignore
 
   apply:
+    # Automatic changes are opt-in; otherwise use workflow_dispatch after verifying the target tenant.
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
+      (github.event_name == 'push'
+        && github.ref == 'refs/heads/feature/paas-infra-pipeline'
+        && vars.PAAS_ALLOW_AUTOMATIC_APPLY == 'true')
+      || (github.event_name == 'workflow_dispatch'
+        && github.ref == 'refs/heads/feature/paas-infra-pipeline'
+        && inputs.action == 'apply')
     needs: check
     runs-on: [self-hosted, vdc]
     steps:
       - uses: actions/checkout@v4
+      - name: PaaS connectivity preflight
+        run: paas-infra/preflight.sh
       - name: Apply tenant state
         run: python3 vdc.py apply -y -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-apply.txt"
       - name: Apply PaaS Ansible state
@@ -127,6 +168,8 @@ jobs:
     runs-on: [self-hosted, vdc]
     steps:
       - uses: actions/checkout@v4
+      - name: PaaS connectivity preflight
+        run: paas-infra/preflight.sh
       - name: VDC drift
         run: python3 vdc.py plan -f paas-infra/tenant.yaml | tee "$RUNNER_TEMP/vdc-drift.txt"
       - name: Ansible drift
@@ -150,7 +193,11 @@ jobs:
           if-no-files-found: ignore
 
   destroy:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/feature/paas-infra-pipeline'
+      && inputs.action == 'destroy'
+      && inputs.confirm_destroy == 'destroy'
     needs: check
     runs-on: [self-hosted, vdc]
     environment: paas-destroy

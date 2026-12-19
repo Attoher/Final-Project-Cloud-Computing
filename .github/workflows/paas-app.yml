@@ -2,8 +2,31 @@ name: paas-app
 
 on:
   pull_request:
-  push:
     branches: [main]
+    paths:
+      - ".github/workflows/paas-app.yml"
+      - "paas/**"
+      - "Dockerfile"
+      - "app/**"
+      - "src/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "requirements*.txt"
+  push:
+    branches: [feature/paas-infra-pipeline]
+    paths:
+      - ".github/workflows/paas-app.yml"
+      - "paas/**"
+      - "Dockerfile"
+      - "app/**"
+      - "src/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "requirements*.txt"
 
 permissions:
   contents: read
@@ -70,7 +93,8 @@ jobs:
 
   staging:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.image != ''
+    # Staging can run on the feature branch, but the CLI deploy remains a placeholder.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/paas-infra-pipeline' && needs.build.outputs.image != ''
     runs-on: [self-hosted, vdc]
     environment: staging
     steps:
@@ -85,6 +109,7 @@ jobs:
 
   production:
     needs: staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, vdc]
     environment: production
     steps:

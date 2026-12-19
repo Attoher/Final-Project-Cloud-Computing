@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -29,20 +30,24 @@ def main():
         with urllib.request.urlopen(api + "/auth/token", data=body, timeout=10) as response:
             token = json.loads(response.read().decode())["access_token"]
 
+        vms = call(api + "/tenant/vms?state=true", token)
         hosts = call(containers + "/addon/containers/hosts", token)
         service = call(containers + "/addon/containers", token)
+        config = call(containers + "/addon/containers/config", token)
         result = {
             "ok": True,
             "api": api,
             "containers": containers,
             "tenant": user,
+            "tenant_vms": len(vms),
             "hosts": len(hosts),
             "host_states": sorted(set(h.get("status", "unknown") for h in hosts)),
             "containers_count": len(service),
+            "max_hosts": config.get("max_hosts"),
         }
         print(json.dumps(result))
         return 0
-    except Exception as error:
+    except (urllib.error.URLError, OSError, KeyError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 1
 

@@ -2,8 +2,25 @@ name: paas
 
 on:
   pull_request:
-  push:
     branches: [main]
+    paths:
+      - ".github/workflows/paas.yml"
+      - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
+  push:
+    branches: [feature/paas-infra-pipeline]
+    paths:
+      - ".github/workflows/paas.yml"
+      - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "iac-lab/paas-infra/**"
+      - "iac-lab/vdc.py"
+      - "iac-lab/vdc_api.py"
+      - "iac-lab/inventory.py"
 
 permissions:
   contents: read

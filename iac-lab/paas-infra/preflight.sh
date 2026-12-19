@@ -6,21 +6,14 @@ set -euo pipefail
 : "${VDC_USER:?set VDC_USER}"
 : "${VDC_PASS:?set VDC_PASS}"
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+for command in curl git ssh python3 ansible-playbook docker; do
+  command -v "$command" >/dev/null || {
+    echo "Missing runner tool: $command" >&2
+    exit 1
+  }
+done
 
-status=$(curl -fsS -o "$tmp" \
-  --data-urlencode "username=$VDC_USER" \
-  --data-urlencode "password=$VDC_PASS" \
-  "$VDC_API/auth/token")
-token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' <<<"$status")
-
-curl -fsS -H "Authorization: Bearer $token" \
-  "$VDC_API/tenant/vms?state=true" >/dev/null
-curl -fsS -H "Authorization: Bearer $token" \
-  "$VDC_CONTAINERS/addon/containers/hosts" >/dev/null
-curl -fsS -H "Authorization: Bearer $token" \
-  "$VDC_CONTAINERS/addon/containers" >/dev/null
+docker info >/dev/null
 
 python3 "$(dirname "${BASH_SOURCE[0]}")/../../paas/healthcheck.py"
 echo "PaaS preflight OK"

@@ -11,7 +11,7 @@ usage() {
   cat <<'EOF'
 usage: paas-infra/operator.sh {plan|apply|rerun|smoke|destroy}
 
-plan   - show VDC drift only
+plan   - show VDC and Ansible changes without applying
 apply  - apply tenant state, then run PaaS smoke check
 rerun  - require VDC plan clean and Ansible changed=0
 smoke  - run PaaS CaaS health playbook
@@ -31,9 +31,11 @@ case "$action" in
   plan)
     require_credentials
     python3 vdc.py plan -f "$TENANT"
+    ansible-playbook paas-infra/site.yml --check --diff
     ;;
   apply)
     require_credentials
+    paas-infra/preflight.sh
     python3 vdc.py apply -y -f "$TENANT"
     ansible-playbook paas-infra/site.yml
     ansible-playbook paas-infra/smoke.yml
@@ -52,9 +54,11 @@ case "$action" in
       echo "PaaS Ansible state is not idempotent" >&2
       exit 1
     fi
+    ansible-playbook paas-infra/smoke.yml
     ;;
   smoke)
     require_credentials
+    paas-infra/preflight.sh
     ansible-playbook paas-infra/smoke.yml
     ;;
   destroy)
