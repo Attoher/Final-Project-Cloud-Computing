@@ -82,6 +82,48 @@
       "price": 0.0
     },
     {
+      "name": "paas-app-hours",
+      "label": "PaaS app-hours",
+      "description": "running replicas of each PaaS app (paasrouter.py or paas.py), routers not included; a platform fee on top of the containers' own charges. --tenants: the PaaS tenant",
+      "source": "command",
+      "command": "python3 ../provider/billing/paas_meter.py app-hours --tenants tenant-a",
+      "kind": "gauge",
+      "per": "hour",
+      "unit": "app-hour",
+      "price": 0.005
+    },
+    {
+      "name": "paas-requests",
+      "label": "PaaS requests",
+      "description": "HTTP requests to each app, counted by its router (apps behind paasrouter.py)",
+      "source": "command",
+      "command": "python3 ../provider/billing/paas_meter.py requests --tenants tenant-a",
+      "kind": "amount",
+      "unit": "request",
+      "price": 1e-05
+    },
+    {
+      "name": "saas-requests",
+      "label": "SaaS requests per customer",
+      "description": "requests of each SaaS customer, from GET /metrics of every replica; not charged by the provider: usage the SaaS can bill its own customers for",
+      "source": "command",
+      "command": "python3 ../provider/billing/paas_meter.py saas-requests --tenants tenant-a",
+      "kind": "amount",
+      "unit": "request",
+      "price": 0.0
+    },
+    {
+      "name": "saas-notes",
+      "label": "SaaS notes per customer",
+      "description": "notes each SaaS customer keeps, from GET /metrics; not charged by the provider",
+      "source": "command",
+      "command": "python3 ../provider/billing/paas_meter.py saas-notes --tenants tenant-a",
+      "kind": "gauge",
+      "per": "month",
+      "unit": "note-month",
+      "price": 0.0
+    },
+    {
       "name": "accounts",
       "label": "Accounts",
       "description": "each user account of a tenant; a custom metric from examples/accounts.py",

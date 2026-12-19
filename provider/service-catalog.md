@@ -34,6 +34,14 @@ This catalog defines the services, machine sizes (*flavors*), prices, images, an
 | **Internet access** | tenant-hour | `$0.002` | Configured in `vdc_meter.py` (`metrics.json`); charged while tenant internet access is enabled (required so container hosts can pull registry images). |
 | **Container vCPU** | vCPU-hour | `$0.01` | Configured in `vdc_meter.py` (`metrics.json`, metric `container-vcpu`); charged for the `--cpus` reserved by each running container (`vdc-containers/examples/containers.py`), on top of the host VM's hours. |
 
+### PaaS and SaaS metering (Part 2)
+
+| Resource | Unit | Price | Billing Note |
+|---|---|---:|---|
+| **PaaS app** | app-hour | `$0.005` | Platform fee per running replica of an app (`paasrouter.py` or `paas.py`), on top of the containers' own charges; routers are not counted. Metric `paas-app-hours`. |
+| **PaaS requests** | request | `$0.00001` (`$0.01` per 1,000) | HTTP requests counted at each app's router. Metric `paas-requests`. |
+| **SaaS usage per customer** | request, note-month | `$0` | Requests and stored notes per CloudNotes customer, from each replica's `GET /metrics`: what the SaaS can bill its own customers for. Metrics `saas-requests`, `saas-notes`. |
+
 **Measured but not charged** (price `$0`, shown on invoices for transparency): `vm-hours` (a second, independent count of VM-hours, to cross-check the kit meter), `container-hours` (running containers), and `node-hours` (VM-hours per laptop, for the contribution ledger). Every API request is also kept in the audit log, readable by the read-only `auditor` account (portal **Audit**, or `/audit/events`).
 
 *(The **VM compute** table appears under **Billing → Pricing**. The additional charges (disk, tunnels, internet, container vCPU-hours) are metered by `vdc_meter.py`, which `vdc.sh start` runs as the `vdc-meter` service; see `provider/runbook-billing.md`.)*
