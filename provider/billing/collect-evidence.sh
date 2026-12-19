@@ -131,5 +131,10 @@ for e in ev[:40]:
   python3 "$ROOT/provider/billing/ledger.py" --since "$SINCE" 2>&1
 } >"$OUT/11-contribution-ledger.md"
 
+# ------------------------------------------------------------- three levels (D4, Part 2 metering)
+{ stamp "provider/billing/three_levels.py --tenant $TENANT --since $SINCE  (VM-hours, container/app-hours, requests)"
+  python3 "$ROOT/provider/billing/three_levels.py" --tenant "$TENANT" --since "$SINCE" 2>&1
+} >"$OUT/13-three-levels-$TENANT.md"
+
 echo "evidence written to $OUT:"; ls -1 "$OUT"
 echo "add by hand: Billing -> Invoices for $TENANT, printed to PDF, as 12-invoice-$TENANT.pdf"

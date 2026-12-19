@@ -23,9 +23,13 @@ Prices are in `provider/service-catalog.md`.
 | `container-vcpu` | vCPU-hour | $0.01 | `--cpus` of each running container (`vdc-containers/examples/containers.py cpus`) | container vCPU-hours (phase 4) |
 | `container-hours` | container-hour | $0 | each running container (`containers.py count`) | container-hours, one of D4's three levels |
 | `node-hours` | VM-hour | $0 | running VMs per tenant and laptop (`provider/billing/node_hours.py`) | data for the contribution ledger (report section 6) |
+| `paas-app-hours` | app-hour | $0.005 | running replicas per PaaS app (`provider/billing/paas_meter.py app-hours`) | Part 2: app-hours per PaaS app |
+| `paas-requests` | request | $0.00001 | requests counted at each app's router (`paas_meter.py requests`) | Part 2: requests per PaaS app |
+| `saas-requests` | request | $0 | requests per SaaS customer, every replica's `/metrics` (`paas_meter.py saas-requests`) | Part 2: usage per SaaS customer |
+| `saas-notes` | note-month | $0 | notes per SaaS customer (`paas_meter.py saas-notes`) | Part 2: usage per SaaS customer |
 
-Off: `accounts`, `traffic` (see Optional metrics). The app-request metrics of Part 2 belong to the
-"Metering for PaaS and SaaS" owner and are added to the same `metrics.json`.
+Off: `accounts`, `traffic` (see Optional metrics). The four `paas-*` / `saas-*` metrics are the
+Part 2 metering; see "PaaS and SaaS metering" below.
 
 The portal (`--meter-config vdc-portal/metrics.json`) shows the kit's VM-hours and the add-on
 metrics together in **Billing → Overview, Reports, Invoices, Pricing**. The $0 lines appear on
@@ -95,6 +99,7 @@ journalctl -u vdc-meter -f
 | `09-audit-metering.txt` | `/audit/metering` as the auditor |
 | `10-auditor-read-only.txt` | the auditor gets 200 on `/audit`, 403 on `/provider` reads and writes |
 | `11-contribution-ledger.md` | VM-hours hosted per laptop vs used per owner (report section 6) |
+| `13-three-levels-<t>.md` | D4: VM-hours, container-hours and app-hours, requests per app and per SaaS customer; whether they add up |
 | `12-invoice-<t>.pdf` | the invoice from the portal (by hand) |
 
 ## Contribution ledger (report section 6)
@@ -108,6 +113,41 @@ python3 provider/billing/ledger.py --since 2026-12-01      # Markdown tables for
 
 It sums the `node-hours` metric: VM-hours hosted per node, used per tenant, and per owner
 hosted − used. It only covers the time `vdc-meter` ran, so start the meter early.
+
+## PaaS and SaaS metering (Part 2)
+
+`provider/billing/paas_meter.py` is one command with four metrics. It reads the container service
+as the `meter` account, so it needs nothing from the PaaS or SaaS owners, only:
+
+- **The PaaS tenant.** Every command in `metrics.json` has `--tenants tenant-a`. If the PaaS runs
+  in another tenant, change it in the four lines and `sudo systemctl restart vdc-meter`.
+- **App names.** `paasrouter.py` apps are `<app>-1, <app>-2, ...` plus `<app>-router`; `paas.py`
+  apps are `<app>, <app>-r2, ...`. Any other container in the PaaS tenant counts as an app of its
+  own (e.g. `cloudnotes-db`).
+- **Requests** only for apps behind a `paasrouter.py` router: its nginx counter. The counter also
+  counts `paasrouter.py autoscale`'s own status calls (one per interval); the meter's are subtracted.
+- **SaaS usage** from `GET /metrics` of every replica, added up: the SaaS keeps its counters in each
+  replica's memory, so a call through the router would see only one replica. A replica that
+  restarts starts again from zero; that is counted correctly, nothing twice.
+
+Amounts (requests) are differences between rounds, kept in `vdc-portal/state/paas_meter.json`.
+A `--check` also moves them on, so during a test the next round counts from the `--check`.
+
+Test, on the hub host, with CloudNotes behind a router and two real customers using it:
+
+```sh
+export VDC_USER=<paas tenant user> VDC_PASS=...
+paas/router/paasrouter.py status cloudnotes                  # router and replicas ok
+# two customers sign up and use CloudNotes in a browser (at the url above), one more than the other
+cd vdc-portal && sudo python3 vdc_meter.py --check --user meter --password-file state/meter-password | grep -E 'paas|saas'
+# after two meter rounds:
+python3 provider/billing/three_levels.py --tenant tenant-a    # D4: the three levels, and whether they add up
+```
+
+`three_levels.py` checks that app-hours fit in the app's container-hours, that the containers ran
+inside VM-hours, and that the SaaS customers' requests are at most the router's requests (the rest
+are pages without a login, sign-ups and health checks). `collect-evidence.sh` writes it to
+`evidence/billing/13-three-levels-<tenant>.md`.
 
 ## Hand check of one invoice line
 
