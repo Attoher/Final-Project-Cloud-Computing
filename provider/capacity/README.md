@@ -14,15 +14,18 @@ sekitar 10 menit, bagian demo sekitar 10 menit. Penjelasan lengkap:
 | Pemilik hub (Role 1) | memberi akses ke laptop hub, mengurus node yang hilang dan kembali |
 | Pemilik PaaS/SaaS | memastikan CloudNotes berjalan di belakang router |
 
-**Isi:** [1 Cek](#1-cek-cluster-hidup) · [2 Siapkan](#2-siapkan-aplikasi-demo) ·
-[3 Placement](#3-placement-30-detik-di-segmen-provider) · [4 Elasticity](#4-elasticity-5-menit) ·
-[5 Laptop pull](#5-laptop-pull-5-menit) · [6 Beres-beres](#6-setelah-demo) ·
-[7 Tes dan evidence](#7-tes-dan-evidence) · [8 Pertanyaan](#8-pertanyaan-yang-mungkin-muncul) ·
-[9 Masalah](#9-masalah-yang-mungkin-muncul)
+**Bagianmu di demo: segmen 1, 4, dan 5** (nomornya sama dengan PDF). Huruf A–F bukan segmen, hanya
+persiapan dan catatan.
+
+**Isi:** [A Cek](#a-cek-cluster-hidup) · [B Siapkan](#b-siapkan-aplikasi-demo) ·
+[**Segmen 1** Placement](#segmen-1-placement-30-detik) · [**Segmen 4** Elasticity](#segmen-4-elasticity-5-menit) ·
+[**Segmen 5** Laptop pull](#segmen-5-laptop-pull-5-menit) · [C Beres-beres](#c-setelah-demo) ·
+[D Tes dan evidence](#d-tes-dan-evidence) · [E Pertanyaan](#e-pertanyaan-yang-mungkin-muncul) ·
+[F Masalah](#f-masalah-yang-mungkin-muncul)
 
 ---
 
-## 1. Cek cluster hidup
+## A. Cek cluster hidup
 
 ```sh
 git pull
@@ -38,7 +41,7 @@ menghapus container sebelum semua host `running`.
 
 ---
 
-## 2. Siapkan aplikasi demo
+## B. Siapkan aplikasi demo
 
 Pakai **tenant sendiri yang masih kosong** (contoh `tenant-demo`), bukan tenant CloudNotes: batasnya 2
 container host per tenant, jadi jumlah host hanya terlihat naik dari 1 ke 2 kalau tenantnya kosong.
@@ -63,14 +66,24 @@ Yang harus terlihat: `router` dan `replica` `ok`, `1 replica(s) on 1 host(s)`, d
 Pakai port lain kalau 47101 sudah dipakai.
 
 4. *(PC kampus)* Buka `url` itu. Di laptop hub sendiri URL ini **tidak bisa dibuka** (port kampus hanya
-   diteruskan untuk perangkat lain), jadi jangan dikira rusak: pakai alamat di baris `router`. Siapkan juga folder repo di PC itu untuk `loadgen.py` (cukup Python 3).
+   diteruskan untuk perangkat lain), jadi jangan dikira rusak: pakai alamat di baris `router`.
+   Siapkan juga folder repo di PC kampus untuk `loadgen.py` (cukup Python 3).
 
-Siapkan tiga jendela: **terminal 1** autoscaler, **terminal 2** perintah lain (ulangi nomor 2 di sana),
+5. Tentukan folder bukti, **sama di setiap terminal**. Ganti nama foldernya tiap percobaan
+   (`latihan-1`, `latihan-2`, `demo`), supaya hasil lama tidak tercampur:
+
+```sh
+B=evidence/demo/latihan-1; mkdir -p $B
+```
+
+Siapkan tiga jendela: **terminal 1** autoscaler, **terminal 2** perintah lain (ulangi nomor 2 dan 5 di atas di sana),
 dan portal sebagai `admin`.
 
 ---
 
-## 3. Placement (30 detik, di segmen provider)
+## Segmen 1: Placement (30 detik)
+
+*Part 1, di dalam segmen Provider.*
 
 ```sh
 sudo vdc-cluster/cluster.sh sched list        # policy spread, mode active
@@ -82,21 +95,37 @@ sudo vdc-cluster/cluster.sh hubctl place --mem 1024 --explain    # node mana yan
 > laptop dengan RAM kosong terbanyak, supaya satu laptop mati tidak mematikan semuanya. Batasnya dua
 > host per tenant, pas dengan kuota default."
 
+**Bukti** (jalankan sebelum giliranmu, hasilnya juga tampil di layar):
+
+```sh
+{ date; sudo vdc-cluster/cluster.sh sched list
+  sudo vdc-cluster/cluster.sh hubctl nodes
+  sudo vdc-cluster/cluster.sh hubctl vms
+  sudo vdc-cluster/cluster.sh hubctl place --mem 1024 --explain; } 2>&1 | tee $B/01-placement.txt
+```
+
+| Simpan | Membuktikan |
+|---|---|
+| `01-placement.txt` | policy `spread` aktif, dan alasan node itu dipilih |
+| screenshot portal `admin`: daftar VM dengan kolom **Node** | container host ada di laptop yang berbeda |
+
 ---
 
-## 4. Elasticity (5 menit)
+## Segmen 4: Elasticity (5 menit)
 
-**Terminal 1**, autoscaler:
+*Part 2, host barunya ditempatkan oleh Part 1.*
+
+**Terminal 1**, autoscaler (`tee` dan `--csv` menyimpan buktinya):
 
 ```sh
 python3 $P autoscale demo --min 1 --max 8 --target 20 --interval 5 --down-after 2 \
-  --keep-hosts 0 --allow-new-hosts
+  --keep-hosts 0 --allow-new-hosts --csv $B/04-autoscale.csv | tee -i $B/04-autoscale-log.txt
 ```
 
 *(PC kampus)* load test, 20 detik pelan, 2 menit ramai, 20 detik pelan:
 
 ```sh
-python3 paas/router/loadgen.py http://<lab-pc>:47101/ --phases 20:10,120:150,20:10
+python3 paas/router/loadgen.py http://<lab-pc>:47101/ --phases 20:10,120:150,20:10 --csv 04-load.csv
 ```
 
 | Yang terlihat | Yang dijelaskan |
@@ -113,9 +142,27 @@ python3 paas/router/loadgen.py http://<lab-pc>:47101/ --phases 20:10,120:150,20:
 Grafik lengkapnya (cadangan kalau waktu habis): `evidence/router/03-autoscale-graph.svg`.
 Hentikan autoscaler dengan `Ctrl+C` setelah kembali ke 1 replica.
 
+**Bukti:** salin `04-load.csv` dari PC kampus ke folder `$B`, lalu buat grafiknya:
+
+```sh
+python3 paas/router/graph.py $B/04-autoscale.csv $B/04-load.csv -o $B/04-grafik.svg
+```
+
+| Simpan | Membuktikan |
+|---|---|
+| `04-autoscale-log.txt` | kapan dan kenapa naik atau turun (`scale up to`, `scale down to`) |
+| `04-load.csv` | request yang terjawab dan error per detik |
+| `04-grafik.svg` | beban, replica, dan container host naik lalu turun (grafik D4) |
+| screenshot **Container hosts** saat ada 2 host, lalu saat kembali 1 | host ikut bertambah dan berkurang |
+
+Jam di PC kampus dan laptop hub harus sama, kalau tidak garis beban di grafik bergeser.
+
 ---
 
-## 5. Laptop pull (5 menit)
+## Segmen 5: Laptop pull (5 menit)
+
+*Part 1 dan Part 2. Laptop dicabut **saat segmen 3 atau 4**, jadi autoscaler dan
+perekam bukti di bawah harus sudah jalan sebelum segmen 3.*
 
 Yang harus tetap hidup adalah **SaaS**, jadi jalankan penjaganya untuk CloudNotes dengan login tenant
 CloudNotes. Mulai **setelah** pipeline selesai deploy (segmen PaaS), karena dua-duanya mengubah replica:
@@ -123,8 +170,15 @@ CloudNotes. Mulai **setelah** pipeline selesai deploy (segmen PaaS), karena dua-
 ```sh
 export VDC_USER=<user tenant CloudNotes>
 read -rsp "password: " VDC_PASS; export VDC_PASS; echo
-python3 $P status cloudnotes                  # catat host tiap replica; harus di 2 host berbeda
-python3 $P autoscale cloudnotes --min 2 --max 6 --target 20 --allow-new-hosts
+python3 $P status cloudnotes | tee $B/05-sebelum.txt     # replica harus di 2 host berbeda
+python3 $P autoscale cloudnotes --min 2 --max 6 --target 20 --allow-new-hosts \
+  --csv $B/05-autoscale.csv | tee -i $B/05-autoscale-log.txt
+```
+
+*(PC kampus)* perekam: 5 request per detik selama 15 menit, mencatat apakah CloudNotes menjawab:
+
+```sh
+python3 paas/router/loadgen.py <url CloudNotes> --phases 900:5 --csv 05-load.csv
 ```
 
 Nama aplikasinya bisa berbeda: lihat `python3 $P list`.
@@ -148,6 +202,27 @@ python3 $P heal cloudnotes
 > pengecekan gagal, replica yang hilang dihapus, host-nya dihapus, lalu dibuat ulang di laptop lain.
 > Di latihan selesai dalam sekitar dua menit."
 
+**Bukti:** di terminal 2, yang pertama **tepat saat kabel dicabut**, yang kedua setelah semua `ok`:
+
+```sh
+date | tee $B/05-waktu-dicabut.txt
+```
+
+```sh
+{ date; python3 $P status cloudnotes
+  sudo vdc-cluster/cluster.sh hubctl nodes
+  sudo vdc-cluster/cluster.sh hubctl vms; } 2>&1 | tee $B/05-sesudah.txt
+```
+
+Salin juga `05-load.csv` dari PC kampus ke folder `$B`.
+
+| Simpan | Membuktikan |
+|---|---|
+| `05-sebelum.txt`, `05-sesudah.txt` | replica pindah dari laptop yang dicabut ke laptop lain |
+| `05-waktu-dicabut.txt`, `05-autoscale-log.txt` | kapan terdeteksi, kapan pulih, jadi lama pemulihannya (batas di PDF: 5 menit) |
+| `05-load.csv` | CloudNotes tetap menjawab, dan berapa detik yang error (jamnya UTC, WIB dikurangi 7) |
+| screenshot **Nodes** saat `NotReady`, dan CloudNotes masih terbuka | laptopnya benar hilang, aplikasinya tidak |
+
 **Yang tidak dilindungi:** database. Kalau MariaDB CloudNotes ada di laptop yang dicabut, replica pulih
 tapi datanya tidak bisa dibuka. Cek sebelum demo: container database ada di host apa, dan host itu di
 node mana (`hubctl vms`). Tempat paling aman: node `hub`, karena hub tidak pernah dicabut.
@@ -158,12 +233,12 @@ node mana (`hubctl vms`). Tempat paling aman: node `hub`, karena hub tidak perna
 sudo vdc-cluster/cluster.sh hubctl nodes      # tunggu Ready
 sudo provider/fix-tunnel-offload.sh
 sudo provider/capacity/orphans.sh             # lihat dulu daftarnya
-sudo provider/capacity/orphans.sh --apply     # hapus sisa VM di laptop itu
+sudo provider/capacity/orphans.sh --apply | tee $B/05-kembali.txt    # hapus sisa VM di laptop itu
 ```
 
 ---
 
-## 6. Setelah demo
+## C. Setelah demo
 
 ```sh
 python3 $P delete demo                        # dengan login tenant demo
@@ -173,7 +248,7 @@ provider/capacity/scale-down.sh --apply       # lalu hapus
 
 ---
 
-## 7. Tes dan evidence
+## D. Tes dan evidence
 
 Tiap file di `evidence/` dibuat oleh skrip dengan nama yang sama. Jalankan satu per satu; lanjut hanya
 kalau akhirnya `OK`. Skrip memakai tenant `tenant-a` dan **menghapus semua sisa VM (orphan) di semua
@@ -201,7 +276,7 @@ jumlahnya 2, `status` setelah pulih, dan grafik 03. Tutup semua alamat IP (atura
 
 ---
 
-## 8. Pertanyaan yang mungkin muncul
+## E. Pertanyaan yang mungkin muncul
 
 | Pertanyaan | Jawaban singkat |
 |---|---|
@@ -215,7 +290,7 @@ jumlahnya 2, `status` setelah pulih, dan grafik 03. Tutup semua alamat IP (atura
 
 ---
 
-## 9. Masalah yang mungkin muncul
+## F. Masalah yang mungkin muncul
 
 | Gejala | Solusi |
 |---|---|
@@ -224,7 +299,7 @@ jumlahnya 2, `status` setelah pulih, dan grafik 03. Tutup semua alamat IP (atura
 | `pass --allow-new-hosts` | host yang ada sudah penuh: tambahkan `--allow-new-hosts` |
 | `most hosts allowed (2)` | hapus host kosong: `scale-down.sh --apply` |
 | `guest ctr-... already exists` | sisa VM di laptop yang pernah dicabut: `sudo provider/capacity/orphans.sh --apply` |
-| Jumlah host tidak bertambah saat load test | tenantnya sudah punya 2 host; pakai tenant kosong (langkah 2) |
+| Jumlah host tidak bertambah saat load test | tenantnya sudah punya 2 host; pakai tenant kosong (bagian B) |
 | `demo exists` | sisa percobaan: `python3 $P delete demo`, lalu ulangi |
 | Image tidak selesai di-download di spoke | `sudo provider/fix-tunnel-offload.sh` |
 | `login ... failed` | `VDC_USER` atau `VDC_PASS` salah, atau belum di-`export` di terminal itu |
