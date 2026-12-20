@@ -8,39 +8,64 @@ HERE = os.path.dirname(__file__)
 
 
 class PaaSInfraTest(unittest.TestCase):
-    def test_paas_workflows_only_push_on_feature_and_pr_into_main(self):
+    def test_paas_infrastructure_workflow_targets_mainline_and_preserves_feature_validation(self):
         root = os.path.abspath(os.path.join(HERE, "..", ".."))
         workflows = {
-            "paas-infra.yml": {"iac-lab/paas-infra/**", "paas/**", "vdc-containers/**"},
-            "paas.yml": {"paas/**"},
-            "paas-app.yml": {"Dockerfile", "src/**", "app/**"},
+            "paas-infra.yml": {
+                "push": ["main", "master", "feature/paas-infra-pipeline"],
+                "pull_request": ["main", "master"],
+                "paths": {"iac-lab/paas-infra/**", "paas/**", "vdc-containers/**"},
+            },
+            "paas.yml": {
+                "push": ["feature/paas-infra-pipeline"],
+                "pull_request": ["master"],
+                "paths": {"paas/**"},
+            },
+            "paas-app.yml": {
+                "push": ["feature/paas-infra-pipeline"],
+                "pull_request": ["master"],
+                "paths": {"Dockerfile", "src/**", "app/**"},
+            },
         }
-        for filename, expected_paths in workflows.items():
+        for filename, expected in workflows.items():
             path = os.path.join(root, ".github", "workflows", filename)
             with self.subTest(workflow=filename), open(path) as stream:
                 workflow = yaml.load(stream, Loader=yaml.BaseLoader)
                 triggers = workflow["on"]
-                self.assertEqual(triggers["push"]["branches"], ["feature/paas-infra-pipeline"])
-                self.assertNotIn("main", triggers["push"]["branches"])
-                self.assertTrue(expected_paths.issubset(set(triggers["push"]["paths"])))
+                self.assertEqual(
+                    triggers["push"]["branches"],
+                    expected["push"],
+                )
                 self.assertEqual(
                     triggers["pull_request"]["branches"],
-                    ["master"],
+                    expected["pull_request"],
                 )
-                self.assertTrue(expected_paths.issubset(set(triggers["pull_request"]["paths"])))
+                self.assertTrue(expected["paths"].issubset(set(triggers["push"]["paths"])))
+                self.assertTrue(expected["paths"].issubset(set(triggers["pull_request"]["paths"])))
 
-    def test_infrastructure_apply_is_manual_by_default(self):
+    def test_infrastructure_apply_runs_on_mainline_push_and_manual_dispatch(self):
         root = os.path.abspath(os.path.join(HERE, "..", ".."))
         path = os.path.join(root, ".github", "workflows", "paas-infra.yml")
         with open(path) as stream:
             workflow = yaml.load(stream, Loader=yaml.BaseLoader)
         apply_condition = workflow["jobs"]["apply"]["if"]
-        self.assertIn("refs/heads/feature/paas-infra-pipeline", apply_condition)
-        self.assertIn("PAAS_ALLOW_AUTOMATIC_APPLY == 'true'", apply_condition)
+        self.assertIn("refs/heads/main", apply_condition)
+        self.assertIn("refs/heads/master", apply_condition)
         self.assertIn("workflow_dispatch", apply_condition)
         self.assertIn("github.ref == 'refs/heads/feature/paas-infra-pipeline'", apply_condition)
         self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["action"]["default"], "drift")
         self.assertIn("inputs.confirm_destroy == 'destroy'", workflow["jobs"]["destroy"]["if"])
+
+    def test_pull_request_plan_is_posted_to_pr_and_artifacts_are_uploaded(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        path = os.path.join(root, ".github", "workflows", "paas-infra.yml")
+        with open(path) as stream:
+            workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+        plan_steps = workflow["jobs"]["plan"]["steps"]
+        comment = next(step for step in plan_steps if step.get("name") == "Post plan output to pull request")
+        self.assertEqual(comment["uses"], "actions/github-script@v7")
+        self.assertEqual(workflow["permissions"]["issues"], "write")
+        self.assertTrue(any(step.get("uses") == "actions/upload-artifact@v4" for step in plan_steps))
 
     def test_feature_push_runs_staging_job(self):
         root = os.path.abspath(os.path.join(HERE, "..", ".."))
