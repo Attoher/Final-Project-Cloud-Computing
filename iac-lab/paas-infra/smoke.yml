@@ -1,24 +1,29 @@
-- name: Smoke-test the PaaS bootstrap app
+- name: Verify the PaaS app through its campus URL and tenant placement data
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
+    cloud_api: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}"
     caas_api: "{{ lookup('env', 'VDC_CONTAINERS') | regex_replace('/$', '') }}"
     paas_prefix: "{{ lookup('env', 'VDC_PREFIX') }}"
     paas_name: "{{ lookup('env', 'PAAS_BOOTSTRAP_NAME') | default(paas_prefix ~ 'paas-smoke', true) }}"
+    paas_replicas: "{{ lookup('env', 'PAAS_BOOTSTRAP_REPLICAS') | default('2', true) | int }}"
+    paas_campus_port: "{{ lookup('env', 'PAAS_BOOTSTRAP_CAMPUS_PORT') | default('0', true) | int }}"
   tasks:
-    - name: Require API settings
+    - name: Require tenant API settings
       ansible.builtin.assert:
         that:
-          - lookup('env', 'VDC_API') | length > 0
+          - cloud_api | length > 0
           - caas_api | length > 0
           - lookup('env', 'VDC_USER') | length > 0
           - lookup('env', 'VDC_PASS') | length > 0
+          - paas_campus_port >= 1024
+          - paas_campus_port <= 65535
       no_log: true
 
     - name: Login and obtain a fresh tenant token
       ansible.builtin.uri:
-        url: "{{ lookup('env', 'VDC_API') | regex_replace('/$', '') }}/auth/token"
+        url: "{{ cloud_api }}/auth/token"
         method: POST
         body_format: form-urlencoded
         body:
@@ -29,57 +34,107 @@
       changed_when: false
       no_log: true
 
-    - name: Read CaaS container runtime state
+    - name: Read runtime containers, host placement and campus ports
       ansible.builtin.uri:
-        url: "{{ caas_api }}/addon/containers?state=true"
+        url: "{{ item.url }}"
         headers:
           Authorization: "Bearer {{ login.json.access_token }}"
         status_code: 200
-      register: containers
+      loop:
+        - { key: containers, url: "{{ caas_api }}/addon/containers?state=true" }
+        - { key: hosts, url: "{{ caas_api }}/addon/containers/hosts" }
+        - { key: ports, url: "{{ cloud_api }}/tenant/ports" }
+      register: tenant_state
       changed_when: false
+      no_log: true
       check_mode: false
+
+    - name: Save tenant API responses
+      ansible.builtin.set_fact:
+        paas_containers: "{{ tenant_state.results[0].json }}"
+        paas_hosts: "{{ tenant_state.results[1].json }}"
+        paas_ports: "{{ tenant_state.results[2].json }}"
       no_log: true
 
-    - name: Find the managed bootstrap container
+    - name: Find the managed replicas and router
       ansible.builtin.set_fact:
-        paas_runtime: >-
-          {{ containers.json | selectattr('name', 'equalto', paas_name) | list | first
+        paas_app_replicas: >-
+          {{ paas_containers | selectattr('name', 'match', '^' ~ paas_name ~ '-[1-9][0-9]*$') | list }}
+        paas_router: >-
+          {{ paas_containers | selectattr('name', 'equalto', paas_name ~ '-router') | list | first
              | default({}) }}
       no_log: true
 
-    - name: Require the managed bootstrap container
+    - name: Require all requested replicas and router to be running
       ansible.builtin.assert:
         that:
-          - paas_runtime | length > 0
-        fail_msg: "PaaS bootstrap app {{ paas_name }} does not exist"
+          - paas_app_replicas | length == paas_replicas
+          - paas_router | length > 0
+          - paas_router.status == 'running'
+          - paas_router.state == 'running'
+          - paas_app_replicas | map(attribute='status') | unique | list == ['running']
+          - paas_app_replicas | map(attribute='state') | unique | list == ['running']
+          - paas_app_replicas | map(attribute='host') | unique | list | length == paas_replicas
+        fail_msg: "The routed app is missing replicas, router, or distinct container hosts"
       no_log: true
 
-    - name: Require a running bootstrap container with a published host port
+    - name: Require active spread placement on every replica host
       ansible.builtin.assert:
         that:
-          - paas_runtime.status == 'running'
-          - paas_runtime.state == 'running'
-          - paas_runtime.address | length > 0
-          - paas_runtime.ports | length == 1
-          - paas_runtime.ports[0].host_port | int > 0
-        fail_msg: "PaaS bootstrap app {{ paas_name }} is missing or not running"
+          - item.placement.group == 'paas-' ~ paas_name
+          - item_host.placement.group == 'paas-' ~ paas_name
+          - item_host.placement.scheduler.policy == 'spread'
+          - item_host.placement.scheduler.mode == 'active'
+          - item_host.placement.scheduler.by == 'plugin'
+        fail_msg: "Replica {{ item.name }} does not report active spread placement"
+      vars:
+        item_host: "{{ paas_hosts | selectattr('name', 'equalto', item.host) | list | first | default({}) }}"
+      loop: "{{ paas_app_replicas }}"
       no_log: true
 
-    - name: Request the real app endpoint from the runner
+    - name: Report tenant-API placement evidence for the demo
+      ansible.builtin.debug:
+        msg: >-
+          Replica {{ item.name }} runs on container host {{ item.host }};
+          group=paas-{{ paas_name }}, scheduler=spread/active/plugin
+      loop: "{{ paas_app_replicas }}"
+
+    - name: Find the router campus port in the tenant API response
+      ansible.builtin.set_fact:
+        paas_campus_endpoint: >-
+          {{ paas_ports | selectattr('target', 'equalto', paas_router.host)
+             | selectattr('port', 'equalto', paas_router.ports[0].host_port)
+             | list | first | default({}) }}
+      no_log: true
+
+    - name: Require the configured fixed campus port
+      ansible.builtin.assert:
+        that:
+          - paas_campus_endpoint | length > 0
+          - paas_campus_endpoint.campus_port | int == paas_campus_port
+          - paas_campus_endpoint.connect | length > 0
+        fail_msg: "The router does not have the requested fixed campus port"
+      no_log: true
+
+    - name: Open the app through its campus URL from this runner
       ansible.builtin.uri:
-        url: "http://{{ paas_runtime.address }}:{{ paas_runtime.ports[0].host_port }}/"
+        url: "http://{{ paas_campus_endpoint.connect }}/"
         method: GET
         status_code: 200
         return_content: true
-      register: smoke
-      until: smoke.status | default(0) == 200
+      register: campus_smoke
+      until: campus_smoke.status | default(0) == 200
       retries: 30
       delay: 2
       changed_when: false
 
-    - name: Confirm the endpoint returned the expected app response
+    - name: Confirm the campus URL returns the application response
       ansible.builtin.assert:
         that:
-          - "'Hostname:' in smoke.content"
-        fail_msg: "PaaS bootstrap endpoint answered but returned an unexpected response"
+          - "'Hostname:' in campus_smoke.content"
+        fail_msg: "The campus URL answered but returned an unexpected app response"
       changed_when: false
+
+    - name: Report the verified campus URL
+      ansible.builtin.debug:
+        msg: "Campus URL http://{{ paas_campus_endpoint.connect }}/ returned the sample app response"

@@ -15,20 +15,35 @@ with a tenant login, as rule 2 asks, and to its own routers over HTTP. No ssh, d
 
 ## Use
 
-On the hub host (the replicas' internal addresses are reachable from there), as a tenant user:
+On the hub host (the replicas' internal addresses are reachable from there), as a tenant user.
+For the documented deployment flow, the repository CLI delegates to this router lifecycle:
 
 ```sh
-export VDC_USER=<paas tenant user> VDC_PASS=...        # VDC_URL defaults to http://127.0.0.1:8080
-P=paas/router/paasrouter.py
+export VDC_USER=<paas tenant user> VDC_PASS=...
+export VDC_API_URL=http://127.0.0.1:36100
+export VDC_CAAS_URL=http://127.0.0.1:8091
 
-$P create demo traefik/whoami --port 80 --replicas 2 --campus-port 47100
-$P status demo            # URL, router, replicas, which host each runs on, whether each answers
-$P scale demo 4
-$P rate demo              # requests/s measured at the router
-$P rollout demo traefik/whoami:v1.10.1          # rolling update, one replica at a time
-$P heal demo              # replace the router / replicas whose host is lost
-$P autoscale demo --min 1 --max 10 --target 20 --csv evidence/router/03-autoscale.csv
-$P delete demo
+python3 paas/paas.py deploy demo traefik/whoami:v1.10.1 --port 80 --replicas 2 \
+  --campus-port 47100 --allow-new-hosts
+python3 paas/paas.py status demo       # URL, router, replicas, placement group and host per replica
+python3 paas/paas.py scale demo 4 --allow-new-hosts
+python3 paas/paas.py logs demo
+python3 paas/paas.py delete demo --yes
+```
+
+`deploy` and `ensure` create or reconcile both `<app>-1`, `<app>-2`, ... and `<app>-router`,
+then print the URL returned by the campus-port API. The URL is preserved on subsequent ensures.
+Pass `--campus-port` to require a known fixed port; app replicas require at least two distinct
+container hosts. New host creation is opt-in via `--allow-new-hosts`.
+
+The router also has its operational commands for scaling tests, healing and autoscaling:
+
+```sh
+P=paas/router/paasrouter.py
+$P rate demo
+$P rollout demo traefik/whoami:v1.10.1
+$P heal demo
+$P autoscale demo --min 2 --max 10 --target 20 --csv evidence/router/03-autoscale.csv
 ```
 
 Load test and graph:
@@ -57,9 +72,9 @@ The tests behind the evidence are in `paas/router/tests/`, one script per eviden
 
 ## CLI naming boundary
 
-The tenant CLI in `paas.py` names replicas `<app>`, `<app>-r2`, and so on. This router uses
-`<app>-1`, `<app>-2`, and `<app>-router`. Keep these namespaces separate: do not let both tools
-manage the same app name unless an explicit integration is designed.
+The supported `paas.py` deploy flow now uses this router's contract: replicas are named
+`<app>-1`, `<app>-2`, ... and the router is `<app>-router`. Do not use any legacy/unrouted
+container workflow to manage those same names.
 
 Why HTTP and not the add-on's `exec`: in vdc-host, `exec` only accepts a one-word command (its
 argument check, `need $# 3`, compares the wrong way round, so `exec NAME nginx -s reload` fails
@@ -174,13 +189,12 @@ When the laptop comes back, run Part 1's `provider/capacity/orphans.sh --apply`
 
 ## Limits we know
 
-- **Replicas are not spread over hosts by the PaaS.** The container service has no way to choose
-  a host: it puts each container on the fullest host that still fits (`pick_host` in
-  vdc-containers, to save VM-hours). So replicas gather on one host until it is full, and only
-  then go to a second host, which `spread` puts on another laptop. Phase 6.3 asks for replicas
-  over different hosts and laptops. Options, for the team and the container service owner: an
-  optional `host` (or anti-affinity) field in the add-on; or replicas sized so that few fit on one
-  host. Until then, `heal` covers the loss of a host.
+- **Placement evidence stops at tenant-visible VMs.** Every app replica is assigned a unique
+  placement group and the CaaS API refuses to co-locate group members. New container-host VMs
+  require the Cloud API's active `spread` plugin and the create job must confirm that result.
+  The tenant APIs expose distinct container-host VM names and scheduler results, not the physical
+  laptop/node identity. Verify the VM spread in the demo; physical laptop placement needs
+  provider-side evidence if the placement plugin's guarantee is not sufficient.
 - The hub host is never pulled, and the router of our demo app ran on the hub's container host.
   If the router's host is lost, `heal` recreates it on the same campus port; the URL is down
   until then (about one heal round plus the time to start nginx, longer if a new host is needed).

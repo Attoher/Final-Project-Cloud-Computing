@@ -40,6 +40,7 @@ IMAGE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,199}$")
 ENVKEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 RESERVED = {"hosts", "stacks", "jobs", "config"}
 EXPOSE = ("internal", "ports", "floating")
+PLACEMENT_GROUP = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
 class Conf:
@@ -69,10 +70,11 @@ class Fail(Exception):
 # ------------------------------------------------------------------------------- database
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS hosts (name TEXT PRIMARY KEY, tenant TEXT, ip TEXT, user TEXT, root TEXT,
-    flavor TEXT, vcpus INTEGER, mem_mb INTEGER, status TEXT, error TEXT, created TEXT);
+    flavor TEXT, vcpus INTEGER, mem_mb INTEGER, status TEXT, error TEXT, created TEXT,
+    placement_group TEXT, placement_result TEXT);
 CREATE TABLE IF NOT EXISTS containers (tenant TEXT, name TEXT, host TEXT, image TEXT, command TEXT,
     cpus REAL, mem_mb INTEGER, env TEXT, ports TEXT, expose TEXT, address TEXT, floating_ip TEXT,
-    status TEXT, error TEXT, created TEXT, PRIMARY KEY (tenant, name));
+    status TEXT, error TEXT, created TEXT, placement_group TEXT, PRIMARY KEY (tenant, name));
 CREATE TABLE IF NOT EXISTS stacks (tenant TEXT, name TEXT, host TEXT, compose TEXT, mem_mb INTEGER,
     ports TEXT, expose TEXT, status TEXT, error TEXT, created TEXT, PRIMARY KEY (tenant, name));
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, tenant TEXT, username TEXT, kind TEXT, target TEXT,
@@ -89,11 +91,25 @@ def db():
         _db = sqlite3.connect(os.path.join(Conf.state, "containers.db"), check_same_thread=False)
         _db.row_factory = sqlite3.Row
         _db.executescript(SCHEMA)
+        ensure_placement_columns(_db)
         # a job that was running when the service stopped will not finish
         _db.execute("UPDATE jobs SET state='failed', error='interrupted: the service stopped', ended=? "
                     "WHERE state IN ('queued','started')", (now(),))
         _db.commit()
     return _db
+
+
+def ensure_placement_columns(connection):
+    additions = {
+        "hosts": {"placement_group": "TEXT", "placement_result": "TEXT"},
+        "containers": {"placement_group": "TEXT"},
+    }
+    for table, fields in additions.items():
+        columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for field, column_type in fields.items():
+            if field not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {field} {column_type}")
+    connection.commit()
 
 
 def q(sql, args=()):
@@ -271,11 +287,42 @@ def free_mb(h):
     return h["mem_mb"] - Conf.reserve_mb - used_mb(h["name"])
 
 
-def pick_host(tenant, mem_mb):
-    """the fullest ready host that still fits: fewer hosts, fewer VM hours"""
+def pick_host(tenant, mem_mb, placement_group=None):
+    """Pick a fitting host, excluding hosts already used by this anti-affinity group."""
+    excluded = set()
+    if placement_group:
+        group_hosts = {
+            host["name"] for host in q(
+                "SELECT name FROM hosts WHERE tenant=? AND placement_group=? AND status='ready'",
+                (tenant, placement_group),
+            )
+        }
+        excluded = {
+            row["host"] for row in q(
+                "SELECT DISTINCT host FROM containers WHERE tenant=? AND placement_group=? "
+                "AND status!='error' AND host IS NOT NULL",
+                (tenant, placement_group),
+            )
+        }
     fits = [h for h in q("SELECT * FROM hosts WHERE tenant=? AND status='ready' ORDER BY name", (tenant,))
-            if free_mb(h) >= mem_mb]
+            if (not placement_group or h["name"] in group_hosts)
+            and h["name"] not in excluded and free_mb(h) >= mem_mb]
     return min(fits, key=free_mb) if fits else None
+
+
+def check_group_placement(kit, flavor, image, placement_group):
+    preview = kit.call("POST", "/tenant/placement/preview", {
+        "flavor": flavor,
+        "image": image,
+        "placement": {"group": placement_group},
+    })
+    if (not preview.get("fits") or preview.get("mode") != "active"
+            or preview.get("policy") != "spread" or preview.get("by") != "plugin"):
+        raise Fail(
+            409,
+            "strict placement requires a fitting node from the active spread policy "
+            f"for group {placement_group} (preview: {preview.get('reason') or 'policy not active'}).",
+        )
 
 
 def ensure_tenant_key(kit, log):
@@ -285,7 +332,7 @@ def ensure_tenant_key(kit, log):
         kit.call("POST", "/tenant/keys", {"key": pub})
 
 
-def create_host(kit, me, log):
+def create_host(kit, me, log, placement_group=None):
     tenant = me["tenant"]
     hosts = q("SELECT * FROM hosts WHERE tenant=?", (tenant,))
     if len(hosts) >= Conf.max_hosts:
@@ -295,6 +342,8 @@ def create_host(kit, me, log):
     f = flavors.get(Conf.host_flavor)
     if not f:
         raise Fail(409, f"machine type {Conf.host_flavor} (--host-flavor) does not exist")
+    if placement_group:
+        check_group_placement(kit, f["name"], Conf.host_image, placement_group)
     ensure_tenant_key(kit, log)
     taken = {h["name"] for h in q("SELECT name FROM hosts")}
     for n in range(1, 100):
@@ -303,7 +352,10 @@ def create_host(kit, me, log):
             continue
         log(f"new container host {name}: POST /tenant/vms flavor {Conf.host_flavor}, image {Conf.host_image}")
         try:
-            acc = kit.call("POST", "/tenant/vms", {"name": name, "flavor": Conf.host_flavor, "image": Conf.host_image})
+            vm_spec = {"name": name, "flavor": Conf.host_flavor, "image": Conf.host_image}
+            if placement_group:
+                vm_spec["placement"] = {"group": placement_group}
+            acc = kit.call("POST", "/tenant/vms", vm_spec)
             break
         except Fail as e:
             if e.code == 409 and "exists" in e.detail:      # the name is used by another VM
@@ -312,11 +364,29 @@ def create_host(kit, me, log):
     else:
         raise Fail(409, "no free container host name")
     h = dict(name=name, tenant=tenant, ip=None, user=None, root=None, flavor=f["name"], vcpus=f["vcpus"],
-             mem_mb=f["mem_mb"], status="creating", error=None, created=now())
-    x("INSERT INTO hosts VALUES (:name,:tenant,:ip,:user,:root,:flavor,:vcpus,:mem_mb,:status,:error,:created)", h)
+         mem_mb=f["mem_mb"], status="creating", error=None, created=now(),
+         placement_group=placement_group, placement_result=None)
+    x("INSERT INTO hosts "
+      "(name,tenant,ip,user,root,flavor,vcpus,mem_mb,status,error,created,placement_group,placement_result) "
+      "VALUES (:name,:tenant,:ip,:user,:root,:flavor,:vcpus,:mem_mb,:status,:error,:created,"
+      ":placement_group,:placement_result)", h)
     try:
         log(f"waiting for job {acc['job']}")
-        kit.wait_job(acc["job"], log, Conf.timeout_vm)
+        vm_job = kit.wait_job(acc["job"], log, Conf.timeout_vm)
+        if placement_group:
+            result = vm_job.get("result") or {}
+            placed_by = result.get("placement") or {}
+            if (placed_by.get("policy") != "spread" or placed_by.get("mode") != "active"
+                    or placed_by.get("by") != "plugin"):
+                deleted = kit.call("DELETE", f"/tenant/vms/{name}", ok404=True)
+                if deleted and deleted.get("job"):
+                    kit.wait_job(deleted["job"], log, Conf.timeout_vm)
+                raise Fail(
+                    409,
+                    f"host {name} did not confirm active spread placement for group {placement_group}",
+                )
+            h["placement_result"] = json.dumps(placed_by)
+            x("UPDATE hosts SET placement_result=? WHERE name=?", (h["placement_result"], name))
         vm = kit.call("GET", f"/tenant/vms/{name}")
         user = next((g["user"] for g in kit.call("GET", "/tenant/access")["guests"] if g["name"] == name), None)
         h.update(ip=vm["ip"], user=user or "alpine", status="setting-up")
@@ -364,19 +434,21 @@ def job_add_host(log, kit, me):
     log(f"container host {h['name']} is ready ({h['mem_mb'] - Conf.reserve_mb} MB for containers)")
 
 
-def host_or_new(kit, me, mem_mb, log):
-    h = pick_host(me["tenant"], mem_mb)
+def host_or_new(kit, me, mem_mb, log, placement_group=None):
+    h = pick_host(me["tenant"], mem_mb, placement_group)
     if h:
         log(f"placed on {h['name']} ({free_mb(h)} MB free)")
         return h
     n = len(q("SELECT name FROM hosts WHERE tenant=? AND status!='deleting'", (me["tenant"],)))
     if n >= Conf.max_hosts:
+        reason = (f"strict placement group {placement_group} requires another container host; "
+                  if placement_group else "")
         raise Fail(409, f"no container host has {mem_mb} MB free, and the tenant has the most hosts allowed "
-                        f"({Conf.max_hosts}): delete a container, or an empty or broken host")
+                        f"({Conf.max_hosts}): {reason}delete a container, or an empty or broken host")
     f = next((f for f in kit.call("GET", "/tenant/flavors") if f["name"] == Conf.host_flavor), None)
     if f and f["mem_mb"] - Conf.reserve_mb < mem_mb:
         raise Fail(422, f"{mem_mb} MB is more than a container host has ({f['mem_mb']} MB, {Conf.reserve_mb} MB kept for the host)")
-    return create_host(kit, me, log)
+    return create_host(kit, me, log, placement_group)
 
 
 # ------------------------------------------------------------------------------- containers
@@ -409,6 +481,16 @@ def check_container(b):
     if not isinstance(env, dict) or not all(ENVKEY.match(k) and isinstance(v, str) and len(v) <= 4096 and "\0" not in v
                                             for k, v in env.items()):
         raise Fail(422, "env: {\"NAME\": \"value\"}")
+    placement = b.get("placement", {})
+    if placement is None:
+        placement = {}
+    if not isinstance(placement, dict) or set(placement) - {"group"}:
+        raise Fail(422, "placement: expected an object with an optional anti-affinity group")
+    placement_group = placement.get("group")
+    if placement_group is not None and (
+        not isinstance(placement_group, str) or not PLACEMENT_GROUP.fullmatch(placement_group)
+    ):
+        raise Fail(422, "placement.group: 1-32 lowercase letters, digits or hyphens; start with a digit or letter")
     try:
         cpus = float(b.get("cpus", 0.5))
         mem = int(b.get("mem_mb", 256))
@@ -422,7 +504,8 @@ def check_container(b):
     ports = check_ports(b.get("ports"))
     if expose != "internal" and not ports:
         raise Fail(422, f"expose {expose} needs ports")
-    return dict(name=name, image=b["image"], command=cmd, env=env, cpus=cpus, mem_mb=mem, expose=expose, ports=ports)
+    return dict(name=name, image=b["image"], command=cmd, env=env, cpus=cpus, mem_mb=mem,
+                expose=expose, ports=ports, placement_group=placement_group)
 
 
 def free_host_ports(host, n):
@@ -448,7 +531,7 @@ def job_create_container(log, kit, me, spec):
     address = fip = None
     try:
         with tenant_lock(tenant):
-            h = host_or_new(kit, me, spec["mem_mb"], log)
+            h = host_or_new(kit, me, spec["mem_mb"], log, spec.get("placement_group"))
             if spec["expose"] != "floating":
                 for p, hp in zip(ports, free_host_ports(h["name"], len(ports))):
                     p["host_port"] = hp
@@ -605,8 +688,11 @@ def one_host(name):
 
 
 def host_out(h):
+    scheduler_result = json.loads(h["placement_result"]) if h.get("placement_result") else {}
     return dict(name=h["name"], tenant=h["tenant"], ip=h["ip"], flavor=h["flavor"], vcpus=h["vcpus"], mem_mb=h["mem_mb"],
                 free_mb=max(0, free_mb(h)), status=h["status"], error=h["error"], created=h["created"],
+                placement={"group": h.get("placement_group"), "scheduler": scheduler_result}
+                if h.get("placement_group") else {},
                 containers=[c["name"] for c in q("SELECT name FROM containers WHERE host=?", (h["name"],))],
                 stacks=[s["name"] for s in q("SELECT name FROM stacks WHERE host=?", (h["name"],))])
 
@@ -614,6 +700,8 @@ def host_out(h):
 def container_out(c, states=None):
     o = dict(c, command=json.loads(c["command"] or "[]"), env=json.loads(c["env"] or "{}"),
              ports=json.loads(c["ports"] or "[]"))
+    o["placement"] = {"group": c.get("placement_group")} if c.get("placement_group") else {}
+    o.pop("placement_group", None)
     if states is not None:
         st = states.get((c["host"], c["name"]))
         o["state"], o["state_detail"] = (st or ("unknown", ""))
@@ -813,9 +901,12 @@ class Handler(BaseHTTPRequestHandler):
             spec = check_container(self.body())
             if q("SELECT 1 FROM containers WHERE tenant=? AND name=?", (me["tenant"], spec["name"])):
                 raise Fail(409, f"container {spec['name']} exists")
-            x("INSERT INTO containers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-              (me["tenant"], spec["name"], None, spec["image"], json.dumps(spec["command"]), spec["cpus"], spec["mem_mb"],
-               json.dumps(spec["env"]), json.dumps(spec["ports"]), spec["expose"], None, None, "creating", None, now()))
+            x("INSERT INTO containers "
+              "(tenant,name,host,image,command,cpus,mem_mb,env,ports,expose,address,floating_ip,"
+              "status,error,created,placement_group) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              (me["tenant"], spec["name"], None, spec["image"], json.dumps(spec["command"]), spec["cpus"],
+               spec["mem_mb"], json.dumps(spec["env"]), json.dumps(spec["ports"]), spec["expose"],
+               None, None, "creating", None, now(), spec["placement_group"]))
             jid = new_job(me, "container-create", spec["name"])
             run_job(jid, job_create_container, kit, me, spec)
             return 202, {"job": jid, "status_url": f"{PREFIX}/jobs/{jid}"}

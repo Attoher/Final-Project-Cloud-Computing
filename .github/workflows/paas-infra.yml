@@ -5,6 +5,8 @@ on:
     branches: [master]
     paths:
       - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "vdc-containers/**"
       - "iac-lab/paas-infra/**"
       - "iac-lab/vdc.py"
       - "iac-lab/vdc_api.py"
@@ -16,6 +18,8 @@ on:
     branches: [feature/paas-infra-pipeline]
     paths:
       - ".github/workflows/paas-infra.yml"
+      - "paas/**"
+      - "vdc-containers/**"
       - "iac-lab/paas-infra/**"
       - "iac-lab/vdc.py"
       - "iac-lab/vdc_api.py"
@@ -56,8 +60,11 @@ env:
   PAAS_BOOTSTRAP_NAME: ${{ vars.PAAS_BOOTSTRAP_NAME }}
   PAAS_BOOTSTRAP_IMAGE: ${{ vars.PAAS_BOOTSTRAP_IMAGE }}
   PAAS_BOOTSTRAP_PORT: ${{ vars.PAAS_BOOTSTRAP_PORT }}
+  PAAS_BOOTSTRAP_REPLICAS: ${{ vars.PAAS_BOOTSTRAP_REPLICAS }}
+  PAAS_BOOTSTRAP_CAMPUS_PORT: ${{ vars.PAAS_BOOTSTRAP_CAMPUS_PORT }}
   PAAS_BOOTSTRAP_MEM_MB: ${{ vars.PAAS_BOOTSTRAP_MEM_MB }}
   PAAS_BOOTSTRAP_CPUS: ${{ vars.PAAS_BOOTSTRAP_CPUS }}
+  PAAS_ALLOW_NEW_HOSTS: ${{ vars.PAAS_ALLOW_NEW_HOSTS }}
 
 defaults:
   run:
@@ -78,6 +85,7 @@ jobs:
           python3 -m unittest paas-infra/test_paas_infra.py
           python3 -m unittest paas-infra/test_paas_infra_integration.py
           python3 -m pip install -q ansible-core
+          python3 -m unittest paas-infra/test_paas_infra_integration.py
           ansible-galaxy collection install -r ex3-db-web/declarative/requirements.yml
       - name: Validate YAML and Ansible syntax
         run: |
@@ -105,6 +113,7 @@ jobs:
           test -n "$VDC_USER"
           test -n "$VDC_PASS"
           test -n "$VDC_CONTAINERS"
+          test -n "$PAAS_BOOTSTRAP_CAMPUS_PORT"
       - name: PaaS connectivity preflight
         run: paas-infra/preflight.sh
       - name: VDC plan

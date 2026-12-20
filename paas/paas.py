@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tenant PaaS CLI. Python 3.12, standard library only.
 
-Requires a tenant account. Uses the original Cloud and CaaS HTTP APIs.
-Replica membership: app + app-r2, app-r3, ...; reserve these names.
+Requires a tenant account. Routed commands use the Cloud, CaaS and campus-port APIs.
+Each app owns app-1, app-2, ... replicas plus app-router; reserve these names.
 Use a single writer per app/tenant; the CaaS API has no transaction/lock
 covering an entire rollout. Do not use for stateful containers.
 """
@@ -11,6 +11,7 @@ import getpass
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -40,6 +41,12 @@ def valid_app(name):
     valid_name(name)
     if re.search(r"-r[0-9]+$", name):
         raise PaasError("Nama aplikasi tidak boleh berakhiran -r<angka> (khusus replica).")
+    return name
+
+
+def valid_routed_app(name):
+    if not name or not re.fullmatch(r"[a-z][a-z0-9-]{0,22}", name):
+        raise PaasError("Nama routed app harus 1-23 karakter: huruf kecil, angka, -, diawali huruf.")
     return name
 
 
@@ -500,6 +507,82 @@ def api_urls():
     )
 
 
+def routed_command(args):
+    if args.action in ("deploy", "ensure"):
+        if not args.app or not args.image:
+            raise PaasError("Nama app dan image wajib diisi.")
+        valid_routed_app(args.app)
+        if args.replicas < 2:
+            raise PaasError("Aplikasi routed memerlukan minimal dua replica.")
+        cpus, mem = PACKAGES[args.package]
+        cpus = args.cpus if args.cpus is not None else cpus
+        mem = args.mem if args.mem is not None else mem
+        command = [
+            "ensure", args.app, args.image, "--port", str(args.port),
+            "--replicas", str(args.replicas), "--mem", str(mem), "--cpus", str(cpus),
+        ]
+        if args.campus_port is not None:
+            command.extend(["--campus-port", str(args.campus_port)])
+        for item in args.env or []:
+            command.extend(["--env", item])
+        if args.allow_new_hosts:
+            command.append("--allow-new-hosts")
+        if args.check:
+            command.append("--check")
+        return command
+    if args.action == "scale":
+        app = valid_routed_app(ask(args, "Nama aplikasi: ", args.app))
+        count = args.replicas if args.replicas is not None else args.count
+        if count is None or count < 2:
+            raise PaasError("Aplikasi routed memerlukan minimal dua replica.")
+        if args.count is not None and args.replicas is not None and args.count != args.replicas:
+            raise PaasError("Target replica berbeda antara argumen dan --replicas.")
+        command = ["scale", app, str(count)]
+        if args.yes:
+            command.append("--yes")
+        if args.allow_new_hosts:
+            command.append("--allow-new-hosts")
+        return command
+    if args.action == "env":
+        command = ["env", valid_routed_app(args.app), *(args.values or [])]
+        if args.allow_new_hosts:
+            command.append("--allow-new-hosts")
+        return command
+    if args.action == "logs":
+        return ["logs", valid_routed_app(ask(args, "Nama aplikasi: ", args.app)),
+                "--tail", str(args.tail)]
+    if args.action == "delete":
+        app = valid_routed_app(ask(args, "Nama aplikasi: ", args.app))
+        approve(args, f"Hapus aplikasi routed {app} beserta router dan campus URL?")
+        return ["delete", app]
+    if args.action == "list":
+        return ["list"] + (["--json"] if args.json else [])
+    if args.action == "status":
+        return ["status", valid_routed_app(args.app)]
+    raise PaasError(f"Perintah routed tidak didukung: {args.action}")
+
+
+def run_routed_command(args):
+    command = [sys.executable, os.path.join(os.path.dirname(__file__), "router", "paasrouter.py"),
+               *routed_command(args)]
+    environment = os.environ.copy()
+    if args.non_interactive:
+        environment["PAAS_NON_INTERACTIVE"] = "1"
+    if not environment.get("VDC_USER") or not environment.get("VDC_PASS"):
+        if args.non_interactive:
+            raise PaasError("Set VDC_USER dan VDC_PASS di environment.")
+        environment["VDC_USER"] = environment.get("VDC_USER") or input("Username: ")
+        environment["VDC_PASS"] = environment.get("VDC_PASS") or getpass.getpass("Password: ")
+    if not environment.get("VDC_URL"):
+        cloud_url, caas_url = api_urls()
+        environment["VDC_API_URL"] = cloud_url
+        environment["VDC_CAAS_URL"] = caas_url
+    try:
+        return subprocess.run(command, env=environment, check=False).returncode
+    except OSError as exc:
+        raise PaasError(f"Could not start routed PaaS CLI: {exc}") from exc
+
+
 def make_parser():
     parser = argparse.ArgumentParser(description="PaaS CLI VDC (tenant)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -511,14 +594,22 @@ def make_parser():
         p.add_argument("--allow-new-hosts", action="store_true", help="Izinkan CaaS menambah host jika perlu")
         return p
 
-    p = command("deploy", "Deploy baru atau rolling update image")
-    p.add_argument("app", nargs="?")
-    p.add_argument("image", nargs="?")
-    p.add_argument("--package", choices=list(PACKAGES))
-    p.add_argument("--env", action="append", metavar="KEY=VALUE")
-    p.add_argument("--port", type=int)
-    p.add_argument("--expose", choices=["internal", "ports"])
-    p.add_argument("--allow-downtime", action="store_true", help="Izinkan replace tanpa replica lain")
+    def app_deploy(name, help_text):
+        p = command(name, help_text)
+        p.add_argument("app", nargs="?")
+        p.add_argument("image", nargs="?")
+        p.add_argument("--package", choices=list(PACKAGES), default="small")
+        p.add_argument("--mem", type=int)
+        p.add_argument("--cpus", type=float)
+        p.add_argument("--env", action="append", metavar="KEY=VALUE")
+        p.add_argument("--port", type=int, default=80)
+        p.add_argument("--replicas", type=int, default=2)
+        p.add_argument("--campus-port", type=int)
+        p.add_argument("--check", action="store_true", help="inspect current state without changing it")
+        return p
+
+    app_deploy("deploy", "Ensure a routed app and update its image")
+    app_deploy("ensure", "Idempotently ensure app replicas, router and campus URL")
     p = command("scale", "Ubah jumlah replica")
     p.add_argument("app", nargs="?")
     p.add_argument("count", nargs="?", type=int)
@@ -526,7 +617,8 @@ def make_parser():
     p = command("env", "Lihat nama env atau set KEY=VALUE pada semua replica")
     p.add_argument("app")
     p.add_argument("values", nargs="*", metavar="KEY=VALUE")
-    p.add_argument("--allow-downtime", action="store_true")
+    p = command("status", "Show app URL, replica health and placement")
+    p.add_argument("app")
     p = command("delete", "Hapus aplikasi atau satu replica")
     p.add_argument("app", nargs="?")
     p = command("logs", "Baca log aplikasi atau replica")
@@ -544,6 +636,8 @@ def make_parser():
 def main(argv=None):
     args = make_parser().parse_args(argv)
     try:
+        if args.action in {"deploy", "ensure", "scale", "env", "logs", "list", "status", "delete"}:
+            return run_routed_command(args)
         timeout = int(os.environ.get("VDC_JOB_TIMEOUT", "1200"))
         if timeout < 1:
             raise PaasError("VDC_JOB_TIMEOUT harus positif.")

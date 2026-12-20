@@ -10,13 +10,13 @@ from cli_adapter import CliCommandError, RahmanCliAdapter
 class AdapterContractTest(unittest.TestCase):
     def setUp(self):
         self.runner = Mock(return_value=type("Result", (), {
-            "returncode": 0, "stdout": "[]"
+            "returncode": 0, "stdout": "URL http://campus.example:47100/\n"
         })())
         self.adapter = RahmanCliAdapter(executable="python3", runner=self.runner)
 
     def test_deploy_uses_argument_array_and_explicit_non_interactive_mode(self):
         result = self.adapter.deploy(
-            "demo", "registry/image:sha", allow_new_hosts=True
+            "demo", "registry/image:sha", allow_new_hosts=True, campus_port=47100
         )
         command = self.runner.call_args.args[0]
 
@@ -25,9 +25,10 @@ class AdapterContractTest(unittest.TestCase):
         self.assertIn("registry/image:sha", command)
         self.assertIn("--non-interactive", command)
         self.assertIn("--allow-new-hosts", command)
+        self.assertIn("47100", command)
         self.assertEqual(self.runner.call_args.kwargs["check"], False)
         self.assertEqual(result.status, "succeeded")
-        self.assertIsNone(getattr(result, "url", None))
+        self.assertEqual(result.url, "http://campus.example:47100/")
 
     def test_deploy_requires_app_and_image(self):
         with self.assertRaises(ValueError):
@@ -49,6 +50,7 @@ class AdapterContractTest(unittest.TestCase):
         self.assertIn("--yes", command)
 
     def test_list_parses_machine_readable_output(self):
+        self.runner.return_value.stdout = "[]"
         self.assertEqual(self.adapter.list(), [])
         self.assertIn("--json", self.runner.call_args.args[0])
 
@@ -58,20 +60,20 @@ class AdapterContractTest(unittest.TestCase):
             self.adapter.list()
 
     def test_status_matches_only_the_app_and_numbered_replicas(self):
-        self.runner.return_value.stdout = (
-            '[{"name":"demo"},{"name":"demo-r2"},{"name":"demo-rx"},'
-            '{"name":"demo-other"}]'
-        )
-        self.assertEqual(
-            [row["name"] for row in self.adapter.status("demo")],
-            ["demo", "demo-r2"],
-        )
+        self.runner.return_value.stdout = '[{"app":"demo","url":"http://campus/"}]'
+        self.assertEqual(self.adapter.status("demo")["url"], "http://campus/")
 
     def test_rollback_deploys_the_previous_image(self):
+        self.runner.return_value.stdout = "URL http://campus.example:47100/\n"
         result = self.adapter.rollback("demo", "registry/image:previous")
         command = self.runner.call_args.args[0]
         self.assertIn("registry/image:previous", command)
         self.assertEqual(result.image, "registry/image:previous")
+
+    def test_deploy_requires_cli_to_report_the_real_url(self):
+        self.runner.return_value.stdout = "Deployment succeeded\n"
+        with self.assertRaisesRegex(CliCommandError, "without reporting"):
+            self.adapter.deploy("demo", "registry/image:sha")
 
 
 if __name__ == "__main__":

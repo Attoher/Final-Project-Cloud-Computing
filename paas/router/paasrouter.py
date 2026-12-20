@@ -53,10 +53,12 @@ class Fail(Exception):
 
 # ------------------------------------------------------------------------------- API client
 class Api:
-    def __init__(self, url, user, password):
+    def __init__(self, url, user, password, caas_url=None):
         if not user or not password:
             raise Fail("set VDC_USER and VDC_PASS (a tenant account)")
-        self.url, self.user, self.password, self.token = url.rstrip("/"), user, password, None
+        self.cloud_url = url.rstrip("/")
+        self.caas_url = (caas_url or url).rstrip("/")
+        self.url, self.user, self.password, self.token = self.cloud_url, user, password, None
         self.login()
 
     def login(self):
@@ -69,7 +71,8 @@ class Api:
 
     def call(self, method, path, body=None, ok404=False, _again=True):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.url + path, data=data, method=method,
+        base = self.caas_url if path.startswith(ADDON) else self.cloud_url
+        req = urllib.request.Request(base + path, data=data, method=method,
                                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
@@ -139,8 +142,9 @@ def app_spec(app, cs):
     reps = [c for c in replicas_of(app, cs) if c["status"] == "running"]
     if reps:
         r = reps[-1]
+        placement = r.get("placement") or {}
         return dict(image=r["image"], command=r["command"], env=r["env"], cpus=r["cpus"], mem_mb=r["mem_mb"],
-                    port=r["ports"][0]["port"])
+                    port=r["ports"][0]["port"], placement_group=placement.get("group"))
     rt = router_of(app, cs)
     if rt and "APP_SPEC" in rt["env"]:
         return json.loads(base64.b64decode(rt["env"]["APP_SPEC"]))
@@ -280,6 +284,192 @@ def create_router(api, app, spec, eps, campus_port=None):
     return rt
 
 
+def ensure_campus_port(api, rt, requested_port=None):
+    existing = campus_port_of(api, rt)
+    if existing:
+        if requested_port and existing["campus_port"] != requested_port:
+            raise Fail(
+                f"router {rt['name']} already uses campus port {existing['campus_port']}; "
+                f"requested fixed port {requested_port}"
+            )
+        return existing
+    body = {"target": rt["host"], "port": rt["ports"][0]["host_port"], "protocol": "tcp"}
+    if requested_port:
+        body["campus_port"] = requested_port
+    return api.call("POST", "/tenant/ports", body)
+
+
+def verify_spread(api, app, placement_group, expected):
+    cs = containers(api)
+    reps = replicas_of(app, cs)
+    if len(reps) != expected:
+        raise Fail(f"expected {expected} replicas for {app}, found {len(reps)}")
+    replica_hosts = [c.get("host") for c in reps]
+    if None in replica_hosts or len(set(replica_hosts)) != len(reps):
+        raise Fail(f"strict spread failed: {app} replicas are not on distinct container hosts")
+
+    hosts = {h["name"]: h for h in api.call("GET", ADDON + "/hosts")}
+    for replica in reps:
+        if (replica.get("placement") or {}).get("group") != placement_group:
+            raise Fail(f"replica {replica['name']} does not report placement group {placement_group}")
+        host = hosts.get(replica["host"])
+        placement = host.get("placement") if host else None
+        scheduler = placement.get("scheduler") or {} if isinstance(placement, dict) else {}
+        if (not host or not isinstance(placement, dict) or placement.get("group") != placement_group
+                or scheduler.get("policy") != "spread" or scheduler.get("mode") != "active"
+                or scheduler.get("by") != "plugin"):
+            raise Fail(f"host {replica['host']} does not confirm active spread placement")
+    return reps
+
+
+def plan_app(api, app, image, port, replicas, mem, cpus, env, campus_port):
+    if (not NAME.fullmatch(app) or not 1 <= port <= 65535 or replicas < 2
+            or mem < 32 or cpus < 0.1
+            or (campus_port is not None and not 1 <= campus_port <= 65535)):
+        raise Fail("routed apps need a valid name, port, resources, campus port, and at least two replicas")
+    group = f"paas-{app}"
+    cs = containers(api)
+    rt = router_of(app, cs)
+    reps = replicas_of(app, cs)
+    if not rt and not reps:
+        return True
+
+    current = app_spec(app, cs)
+    if current.get("placement_group") != group:
+        raise Fail(
+            f"existing {app} is not managed with strict placement group {group}; "
+            "remove or migrate it explicitly"
+        )
+    if (current.get("port") != port or current.get("mem_mb") != mem
+            or current.get("cpus") != cpus):
+        raise Fail(f"existing {app} has different port or resources; change it explicitly")
+    if len(reps) > replicas:
+        raise Fail(
+            f"{app} has {len(reps)} replicas but {replicas} were requested; "
+            "scale down explicitly before ensuring this configuration"
+        )
+    vms = host_states(api) if reps or rt else {}
+    if reps:
+        verify_spread(api, app, group, len(reps))
+        if not all(healthy(replica, vms) for replica in reps):
+            raise Fail(f"one or more existing replicas of {app} are not answering")
+    if rt:
+        if not healthy(rt, vms):
+            raise Fail(f"router {rt['name']} is not answering; run heal {app}")
+        sample(api, rt)
+    env_changes = env or {}
+    needs_update = any(replica["image"] != image for replica in reps) or any(
+        replica.get("env", {}).get(key) != value
+        for replica in reps for key, value in env_changes.items()
+    )
+    campus = campus_port_of(api, rt) if rt else None
+    if campus and campus_port and campus["campus_port"] != campus_port:
+        raise Fail(
+            f"router {rt['name']} already uses campus port {campus['campus_port']}; "
+            f"requested fixed port {campus_port}"
+        )
+    return needs_update or len(reps) < replicas or not rt or not campus
+
+
+def ensure_app(api, app, image, port, replicas, mem, cpus, env, campus_port,
+               allow_new_hosts=False):
+    if (not NAME.fullmatch(app) or not 1 <= port <= 65535 or replicas < 2
+            or mem < 32 or cpus < 0.1
+            or (campus_port is not None and not 1 <= campus_port <= 65535)):
+        raise Fail("routed apps need a valid name, port, resources, campus port, and at least two replicas")
+    group = f"paas-{app}"
+    if len(group) > 32:
+        raise Fail("app name is too long for the tenant placement group")
+    desired = dict(image=image, command=[], env=env, cpus=cpus, mem_mb=mem, port=port,
+                   placement_group=group)
+
+    cs = containers(api)
+    rt = router_of(app, cs)
+    reps = replicas_of(app, cs)
+    changed = False
+    if rt and campus_port:
+        existing_port = campus_port_of(api, rt)
+        if existing_port and existing_port["campus_port"] != campus_port:
+            raise Fail(
+                f"router {rt['name']} already uses campus port {existing_port['campus_port']}; "
+                f"requested fixed port {campus_port}"
+            )
+    if not reps and not rt:
+        changed = True
+        names = add_replicas(api, app, replicas, desired, allow_new_hosts)
+        if len(names) != replicas:
+            raise Fail(f"only {len(names)} of {replicas} requested replicas were created")
+        cs = containers(api)
+        reps = replicas_of(app, cs)
+        vms = host_states(api)
+        eps = [endpoint(c) for c in reps if healthy(c, vms)]
+        if len(eps) != replicas:
+            raise Fail(f"only {len(eps)} of {replicas} replicas answer")
+        rt = create_router(api, app, desired, eps, campus_port)
+    else:
+        current = app_spec(app, cs)
+        if current.get("placement_group") != group:
+            raise Fail(
+                f"existing {app} is not managed with strict placement group {group}; "
+                "remove or migrate it explicitly"
+            )
+        desired = dict(current, image=image,
+                       env={**current.get("env", {}), **(env or {})},
+                       placement_group=group)
+        if (current.get("port") != port or current.get("mem_mb") != mem
+                or current.get("cpus") != cpus):
+            raise Fail(f"existing {app} has different port or resources; change it explicitly")
+        env_changes = env or {}
+        needs_update = any(c["image"] != image for c in reps) or any(
+            c.get("env", {}).get(key) != value for c in reps for key, value in env_changes.items()
+        )
+        if not rt and reps and needs_update:
+            raise Fail("cannot roll out an existing app before its router is present")
+        if rt and reps and needs_update:
+            changed = True
+            rollout(api, app, image, env_changes or None, allow_new_hosts)
+            cs = containers(api)
+            reps = replicas_of(app, cs)
+        elif not reps and rt:
+            changed = True
+            saved = app_spec(app, cs)
+            desired = dict(saved, image=image, env={**saved.get("env", {}), **(env or {})})
+            names = add_replicas(api, app, replicas, desired, allow_new_hosts)
+            if len(names) != replicas:
+                raise Fail(f"only {len(names)} of {replicas} requested replicas were created")
+            cs = containers(api)
+            reps = replicas_of(app, cs)
+        elif len(reps) < replicas:
+            changed = True
+            add_replicas(api, app, replicas - len(reps), desired, allow_new_hosts)
+            cs = containers(api)
+            reps = replicas_of(app, cs)
+        if len(reps) > replicas:
+            raise Fail(
+                f"{app} has {len(reps)} replicas but {replicas} were requested; "
+                "scale down explicitly before ensuring this configuration"
+            )
+        vms = host_states(api)
+        eps = [endpoint(c) for c in reps if healthy(c, vms)]
+        if len(eps) != replicas:
+            raise Fail(f"only {len(eps)} of {replicas} replicas answer")
+        if not rt:
+            changed = True
+            rt = create_router(api, app, desired, eps, campus_port)
+
+    verify_spread(api, app, group, replicas)
+    had_campus_port = campus_port_of(api, rt) is not None
+    campus = ensure_campus_port(api, rt, campus_port)
+    changed = changed or not had_campus_port
+    answering_router = wait_answering(api, [rt["name"]])
+    if not answering_router:
+        raise Fail(f"router {rt['name']} did not start answering")
+    sync(api, app)
+    url = f"http://{campus['connect']}/"
+    log(f"deployment ready: {url}")
+    return url, changed
+
+
 def push_upstreams(api, rt, eps):
     """PUT the list; the router's loop picks it up within a second. Wait until it took it."""
     router_http(api, rt, "PUT", "/__router/upstreams.conf", upstreams_conf(eps).encode())
@@ -317,16 +507,37 @@ def drop_broken_hosts(api):
                 log(f"  not deleted: {e}")
 
 
-def add_replicas(api, app, n, spec):
+def add_replicas(api, app, n, spec, allow_new_hosts=False):
     """n new replicas, created in parallel (the add-on runs each in its own job)"""
     drop_broken_hosts(api)
+    placement_group = spec.get("placement_group")
+    if placement_group:
+        cs = containers(api)
+        used_group_hosts = {
+            c.get("host") for c in cs
+            if (c.get("placement") or {}).get("group") == placement_group
+            and c.get("status") != "error"
+        }
+        group_hosts = [
+            h for h in api.call("GET", ADDON + "/hosts")
+            if (h.get("placement") or {}).get("group") == placement_group
+            and h.get("status") == "ready"
+            and h.get("free_mb", 0) >= spec.get("mem_mb", 64)
+        ]
+        unused_hosts = len(group_hosts) - len(used_group_hosts)
+        if n > unused_hosts and not allow_new_hosts:
+            raise Fail(
+                f"strict placement group {placement_group} needs {n - unused_hosts} new "
+                "container host(s); pass --allow-new-hosts to approve host provisioning"
+            )
     taken = [c["name"] for c in containers(api)]
     names = []
     for _ in range(n):
         names.append(f"{app}-{free_index(app, taken + names)}")
     body = lambda nm: {"name": nm, "image": spec["image"], "command": spec.get("command") or [], "env": spec.get("env") or {},
                        "cpus": spec.get("cpus", 0.25), "mem_mb": spec.get("mem_mb", 64), "ports": [spec["port"]],
-                       "expose": "internal"}
+                       "expose": "internal",
+                       **({"placement": {"group": placement_group}} if placement_group else {})}
     log(f"replicas: adding {', '.join(names)}")
     ok = []
 
@@ -356,13 +567,20 @@ def remove_containers(api, names):
         list(ex.map(one, names))
 
 
-def scale(api, app, n):
+def scale(api, app, n, allow_new_hosts=False, yes=False):
+    if n < 2:
+        raise Fail("routed apps require at least two replicas for strict host spread")
     cs, vms = containers(api), host_states(api)
     reps = [c for c in replicas_of(app, cs) if healthy(c, vms)]
     if n > len(reps):
-        add_replicas(api, app, n - len(reps), app_spec(app, cs))
+        add_replicas(api, app, n - len(reps), app_spec(app, cs), allow_new_hosts)
         sync(api, app)
     elif n < len(reps):
+        if not yes:
+            if os.environ.get("PAAS_NON_INTERACTIVE"):
+                raise Fail("scaling down removes replicas; use --yes to approve")
+            if input(f"Remove {len(reps) - n} replica(s) from {app}? (y/n): ").strip().lower() != "y":
+                raise Fail("scaling down cancelled")
         gone = [c["name"] for c in reps[n:]]                          # the newest go first
         log(f"replicas: removing {', '.join(gone)} (router first, so no new request goes to them)")
         sync(api, app, cs, vms, exclude=set(gone))
@@ -382,7 +600,7 @@ def wait_answering(api, names, timeout=90):
         time.sleep(2)
 
 
-def rollout(api, app, image, env=None):
+def rollout(api, app, image, env=None, allow_new_hosts=False):
     """rolling update: one replica at a time, start a new one with the new image, put it behind the
     router once it answers, then take an old one out of the router and delete it. The app keeps at
     least as many answering replicas as before. If a new replica does not answer, stop: delete it,
@@ -395,7 +613,7 @@ def rollout(api, app, image, env=None):
     spec = dict(spec, image=image, env={**(spec.get("env") or {}), **(env or {})})
     log(f"rollout {app}: {len(old)} replica(s) to {image}, one at a time")
     for i, nm in enumerate(old, 1):
-        new = add_replicas(api, app, 1, spec)
+        new = add_replicas(api, app, 1, spec, allow_new_hosts)
         if not new or not wait_answering(api, new):
             remove_containers(api, new)
             sync(api, app)
@@ -487,17 +705,53 @@ def heal(api, app):
 
 # ------------------------------------------------------------------------------- commands
 def cmd_create(api, a):
-    if not NAME.match(a.app):
+    if not NAME.fullmatch(a.app):
         raise Fail("APP: a-z, 0-9 and -, starting with a letter, at most 23 characters")
+    if a.replicas < 2:
+        raise Fail("routed apps require at least two replicas for strict host spread")
+    if (a.mem < 32 or a.cpus < 0.1
+            or (a.campus_port is not None and not 1 <= a.campus_port <= 65535)):
+        raise Fail("memory, CPUs, or campus port is outside the supported range")
     cs = containers(api)
     if router_of(a.app, cs) or replicas_of(a.app, cs):
         raise Fail(f"{a.app} exists (paasrouter.py status {a.app})")
     env = dict(kv.split("=", 1) for kv in a.env)
-    spec = dict(image=a.image, command=[], env=env, cpus=a.cpus, mem_mb=a.mem, port=a.port)
-    names = add_replicas(api, a.app, a.replicas, spec)
+    group = a.placement_group or f"paas-{a.app}"
+    spec = dict(image=a.image, command=[], env=env, cpus=a.cpus, mem_mb=a.mem, port=a.port,
+                placement_group=group)
+    names = add_replicas(api, a.app, a.replicas, spec, a.allow_new_hosts)
+    if len(names) != a.replicas:
+        raise Fail(f"only {len(names)} of {a.replicas} requested replicas were created")
     cs, vms = containers(api), host_states(api)
     eps = [endpoint(c) for c in replicas_of(a.app, cs) if c["name"] in names and healthy(c, vms)]
-    create_router(api, a.app, spec, eps, a.campus_port)
+    if len(eps) != a.replicas:
+        raise Fail(f"only {len(eps)} of {a.replicas} replicas answer")
+    rt = create_router(api, a.app, spec, eps, a.campus_port)
+    verify_spread(api, a.app, group, a.replicas)
+    campus = campus_port_of(api, rt)
+    print(f"URL http://{campus['connect']}/")
+
+
+def cmd_ensure(api, a):
+    env = dict(kv.split("=", 1) for kv in a.env)
+    if a.check:
+        changed = plan_app(
+            api, a.app, a.image, a.port, a.replicas, a.mem, a.cpus, env, a.campus_port,
+        )
+        rt = router_of(a.app, containers(api))
+        campus = campus_port_of(api, rt) if rt else None
+        if campus:
+            print(f"URL http://{campus['connect']}/")
+        else:
+            print("URL (will be allocated during apply)")
+        print(f"Changed: {'yes' if changed else 'no'}")
+        return
+    url, changed = ensure_app(
+        api, a.app, a.image, a.port, a.replicas, a.mem, a.cpus, env,
+        a.campus_port, a.allow_new_hosts,
+    )
+    print(f"URL {url}")
+    print(f"Changed: {'yes' if changed else 'no'}")
 
 
 def cmd_status(api, a):
@@ -512,10 +766,17 @@ def cmd_status(api, a):
         print(f"router   {rt['name']:<16} {rt['host'] or '-':<16} {'ok' if healthy(rt, vms) else 'NOT ANSWERING'}  "
               f"{endpoint(rt) if placed(rt) else ''}")
     hosts = {}
+    host_info = {h["name"]: h for h in api.call("GET", ADDON + "/hosts")}
     for c in reps:
         hosts.setdefault(c["host"], []).append(c["name"])
         print(f"replica  {c['name']:<16} {c['host'] or '-':<16} {'ok' if healthy(c, vms) else 'NOT ANSWERING'}  "
               f"{endpoint(c) if placed(c) else c['status']}")
+        placement = host_info.get(c["host"], {}).get("placement") or {}
+        scheduler = placement.get("scheduler") or {}
+        if placement.get("group"):
+            print(f"placement {c['name']:<15} group={placement['group']} "
+                  f"policy={scheduler.get('policy', 'unknown')} mode={scheduler.get('mode', 'unknown')} "
+                  f"by={scheduler.get('by', 'unknown')}")
     print(f"spread   {len(reps)} replica(s) on {len(hosts)} host(s): " +
           ", ".join(f"{h} {len(v)}" for h, v in hosts.items()))
 
@@ -531,11 +792,71 @@ def cmd_rate(api, a):
     print(f"{a.app}: {r:.1f} requests/s over {s2[1] - s1[1]:.1f} s" if r is not None else "counter restarted, try again")
 
 
+def cmd_logs(api, a):
+    cs = containers(api)
+    reps = replicas_of(a.app, cs)
+    if not reps:
+        raise Fail(f"no replicas of {a.app}")
+    if not 1 <= a.tail <= 5000:
+        raise Fail("--tail must be between 1 and 5000")
+    for replica in reps:
+        logs = api.call("GET", f"{ADDON}/{replica['name']}/logs?tail={a.tail}")
+        print(f"=== {replica['name']} ===")
+        print(logs["logs"])
+
+
+def cmd_env(api, a):
+    cs = containers(api)
+    reps = replicas_of(a.app, cs)
+    if not reps:
+        raise Fail(f"no replicas of {a.app}")
+    changes = dict(kv.split("=", 1) for kv in a.values)
+    if not changes:
+        for replica in reps:
+            print(replica["name"], "env keys:", ", ".join(sorted(replica.get("env", {}))) or "(empty)")
+        return
+    rollout(api, a.app, app_spec(a.app, cs)["image"], changes, a.allow_new_hosts)
+
+
+def app_summary(api, app):
+    cs, vms = containers(api), host_states(api)
+    rt, reps = router_of(app, cs), replicas_of(app, cs)
+    campus = campus_port_of(api, rt) if rt else None
+    hosts = sorted({c.get("host") for c in reps if c.get("host")})
+    return {
+        "app": app,
+        "url": f"http://{campus['connect']}/" if campus else None,
+        "router": rt["name"] if rt else None,
+        "replicas": [c["name"] for c in reps],
+        "hosts": hosts,
+        "healthy": bool(rt and healthy(rt, vms) and reps and all(healthy(c, vms) for c in reps)),
+    }
+
+
+def cmd_list(api, a):
+    cs = containers(api)
+    names = {c["name"][:-7] for c in cs if c["name"].endswith("-router")}
+    names.update(
+        re.sub(r"-\d+$", "", c["name"])
+        for c in cs if re.fullmatch(r"[a-z][a-z0-9-]*-\d+", c["name"])
+    )
+    summaries = [app_summary(api, name) for name in sorted(names)]
+    if a.json:
+        print(json.dumps(summaries, indent=2))
+    else:
+        for summary in summaries:
+            print(f"{summary['app']}: {summary['url'] or '(no campus URL)'} "
+                  f"{len(summary['replicas'])} replica(s) on {len(summary['hosts'])} host(s) "
+                  f"{'healthy' if summary['healthy'] else 'NOT HEALTHY'}")
+
+
 def cmd_autoscale(api, a):
     """target tracking: replicas = ceil(rate / target), clamped to min..max. Up at once; down one
     replica at a time, after the rate has asked for fewer for --down-after rounds in a row. Each
     round also checks that the router and the replicas answer, and heals after two failed rounds.
     Stops cleanly on Ctrl-C or SIGTERM (a script's `cmd &` ignores SIGINT, so use kill -TERM)."""
+    if a.min < 2 or a.max < a.min:
+        raise Fail("autoscaling requires --min >= 2 and --max >= --min")
     def _stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, _stop)
@@ -580,13 +901,13 @@ def cmd_autoscale(api, a):
                         log(f"{rps:.1f} req/s wants {want}, but waiting for the heal first")
                     elif want > n:
                         log(f"{rps:.1f} req/s > {n} x {a.target}: scale up to {want}")
-                        scale(api, a.app, want)
+                        scale(api, a.app, want, a.allow_new_hosts)
                         action, low = f"up {n}->{want}", 0
                     elif want < n:
                         low += 1
                         if low >= a.down_after:
                             log(f"{rps:.1f} req/s for {low} rounds: scale down to {n - 1}")
-                            scale(api, a.app, n - 1)
+                            scale(api, a.app, n - 1, a.allow_new_hosts, yes=True)
                             if a.scale_down_hosts:
                                 scale_down_hosts(api, a.keep_hosts)
                             action, low = f"down {n}->{n - 1}", 0
@@ -639,16 +960,35 @@ def main():
     c.add_argument("--cpus", type=float, default=0.25)
     c.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     c.add_argument("--campus-port", type=int, help="a fixed campus port (default: the next free one)")
+    c.add_argument("--placement-group")
+    c.add_argument("--allow-new-hosts", action="store_true")
+    e = sub.add_parser("ensure", help="idempotently ensure replicas, router and campus URL")
+    e.add_argument("app"); e.add_argument("image")
+    e.add_argument("--port", type=int, required=True)
+    e.add_argument("--replicas", type=int, default=2)
+    e.add_argument("--mem", type=int, default=64)
+    e.add_argument("--cpus", type=float, default=0.25)
+    e.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    e.add_argument("--campus-port", type=int)
+    e.add_argument("--allow-new-hosts", action="store_true")
+    e.add_argument("--check", action="store_true", help="read-only plan; do not mutate tenant resources")
     for n in ("status", "sync", "heal", "delete"):
         sub.add_parser(n).add_argument("app")
+    l = sub.add_parser("logs"); l.add_argument("app"); l.add_argument("--tail", type=int, default=50)
+    v = sub.add_parser("env"); v.add_argument("app"); v.add_argument("values", nargs="*", metavar="KEY=VALUE")
+    v.add_argument("--allow-new-hosts", action="store_true")
+    li = sub.add_parser("list"); li.add_argument("--json", action="store_true")
     s = sub.add_parser("scale"); s.add_argument("app"); s.add_argument("n", type=int)
+    s.add_argument("--allow-new-hosts", action="store_true")
+    s.add_argument("--yes", "-y", action="store_true")
     o = sub.add_parser("rollout", help="rolling update to a new image, one replica at a time")
     o.add_argument("app"); o.add_argument("image")
     o.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="set or change an env var")
+    o.add_argument("--allow-new-hosts", action="store_true")
     r = sub.add_parser("rate"); r.add_argument("app"); r.add_argument("--seconds", type=float, default=10)
     x = sub.add_parser("autoscale")
     x.add_argument("app")
-    x.add_argument("--min", type=int, default=1); x.add_argument("--max", type=int, default=6)
+    x.add_argument("--min", type=int, default=2); x.add_argument("--max", type=int, default=6)
     x.add_argument("--target", type=float, default=20, help="requests/s one replica should take")
     x.add_argument("--interval", type=float, default=10, help="seconds between measurements")
     x.add_argument("--down-after", type=int, default=3, help="rounds of low rate before one replica goes")
@@ -657,13 +997,21 @@ def main():
     x.add_argument("--no-host-scale-down", dest="scale_down_hosts", action="store_false",
                    help="don't delete empty container hosts after scaling down")
     x.add_argument("--keep-hosts", type=int, default=1, help="empty container hosts to keep warm")
+    x.add_argument("--allow-new-hosts", action="store_true")
     a = ap.parse_args()
     try:
-        api = Api(os.environ.get("VDC_URL", "http://127.0.0.1:8080"), os.environ.get("VDC_USER"), os.environ.get("VDC_PASS"))
-        {"create": cmd_create, "status": cmd_status, "rate": cmd_rate, "autoscale": cmd_autoscale, "delete": cmd_delete,
+        cloud_url = (os.environ.get("VDC_URL") or os.environ.get("VDC_API_URL")
+                     or os.environ.get("VDC_API") or "http://127.0.0.1:8080")
+        caas_url = (os.environ.get("VDC_URL") or os.environ.get("VDC_CAAS_URL")
+                    or os.environ.get("VDC_CONTAINERS") or cloud_url)
+        api = Api(cloud_url, os.environ.get("VDC_USER"), os.environ.get("VDC_PASS"), caas_url)
+        {"create": cmd_create, "ensure": cmd_ensure, "status": cmd_status, "rate": cmd_rate,
+         "autoscale": cmd_autoscale, "delete": cmd_delete, "logs": cmd_logs, "env": cmd_env, "list": cmd_list,
          "sync": lambda api, a: sync(api, a.app), "heal": lambda api, a: heal(api, a.app),
-         "scale": lambda api, a: scale(api, a.app, a.n),
-         "rollout": lambda api, a: rollout(api, a.app, a.image, dict(kv.split("=", 1) for kv in a.env))}[a.cmd](api, a)
+         "scale": lambda api, a: scale(api, a.app, a.n, a.allow_new_hosts, a.yes),
+         "rollout": lambda api, a: rollout(api, a.app, a.image,
+                                           dict(kv.split("=", 1) for kv in a.env),
+                                           a.allow_new_hosts)}[a.cmd](api, a)
     except Fail as e:
         sys.exit(f"paasrouter: {e}")
 

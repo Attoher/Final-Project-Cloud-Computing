@@ -1,7 +1,7 @@
 # PaaS CLI and integration
 
-The PaaS implementation uses only the Cloud API and CaaS container add-on. It does not use
-`hubctl`, Docker, SSH, or imperative provisioning scripts.
+The tenant CLI and IaC playbooks use only the Cloud API and CaaS container add-on; they do not
+invoke `hubctl`, Docker or direct host access. The CaaS service manages container hosts internally.
 
 ## Environment
 
@@ -18,15 +18,18 @@ the job wait limit in seconds.
 
 `VDC_PASS` must come from an environment, secret store, or prompt. Never commit it.
 
-For the full PaaS router CLI, the setup runbook also supports `VDC_URL` and `VDC_ROUTER_VIA`.
-The router implementation authenticates against the portal/API and is documented in
-`router/README.md`.
+The routed CLI also accepts `VDC_URL` for a unified API origin, or the split `VDC_API_URL` and
+`VDC_CAAS_URL` endpoints above. `VDC_ROUTER_VIA=campus` is only needed when the CLI host cannot
+reach internal router addresses.
 
 ## Container CLI
 
 ```bash
 python3 paas/paas.py list --json
-python3 paas/paas.py deploy demo nginx:alpine --package small --env KEY=VALUE
+python3 paas/paas.py deploy demo nginx:alpine --package small --replicas 2 \
+  --campus-port 47100 --allow-new-hosts --env KEY=VALUE
+python3 paas/paas.py ensure demo nginx:alpine --campus-port 47100 --allow-new-hosts
+python3 paas/paas.py status demo
 python3 paas/paas.py scale demo --replicas 3
 python3 paas/paas.py logs demo
 python3 paas/paas.py delete demo --yes
@@ -34,14 +37,23 @@ python3 paas/paas.py info
 python3 paas/paas.py history
 ```
 
-All automation commands return process status `0` on success and a non-zero status on login,
-HTTP, timeout, or job failure. The `--json` option is supported only by `list` and excludes
-environment values; `info` and `history` print JSON data by default. Destructive commands require
-explicit `--yes` in non-interactive use. The pipeline adapter invokes the CLI without a shell,
-requires explicit app/image values, and does not invent a deployment URL.
+`deploy` and `ensure` create or reconcile app replicas, an nginx router and the campus URL. They
+use `<app>-1`, `<app>-2`, ... for replicas and `<app>-router` for the router; each replica is
+strictly placed on a different container host. The router reports the actual campus URL as
+`URL http://.../`. Provide `--campus-port` to require a fixed port; otherwise an existing URL is
+preserved or the tenant API assigns the next available port. New CaaS hosts are not created unless
+`--allow-new-hosts` is explicitly supplied. Strict spread fails rather than co-locating replicas
+when the active Cloud placement scheduler cannot satisfy the group.
 
-The staging workflow requires repository variable `PAAS_STAGING_APP`; creating new container
-hosts is disabled unless `PAAS_STAGING_ALLOW_NEW_HOSTS` is explicitly set to `true`. Configure
+All automation commands return process status `0` on success and a non-zero status on login,
+HTTP, timeout, placement or job failure. The `--json` option is supported only by `list` and
+excludes environment values. Destructive commands require explicit `--yes` in non-interactive
+use. The pipeline adapter invokes the CLI without a shell, requires explicit app/image values, and
+returns the campus URL reported by the router.
+
+The staging workflow requires repository variable `PAAS_STAGING_APP` (a routed app name of up
+to 23 characters); creating new container hosts is disabled unless
+`PAAS_STAGING_ALLOW_NEW_HOSTS` is explicitly set to `true`. Configure
 the API URLs as repository variables and credentials as protected secrets. A feature-branch
 deploy still targets the tenant selected by those values; it is not an isolated environment.
 The image pushed to GHCR must also be pullable by the CaaS hosts (for example, public or covered
