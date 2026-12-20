@@ -191,6 +191,7 @@ jobs:
           test -n "$SAAS_DATABASE_URL"
           set -- deploy --app "$PAAS_APP" --image "$PAAS_IMAGE" \
             --replicas "${{ vars.SAAS_PRODUCTION_REPLICAS || '2' }}" \
+            --mem "${{ vars.SAAS_PRODUCTION_MEM || '256' }}" \
             --env "SECRET_KEY=$SAAS_SECRET_KEY" \
             --env "DATABASE_URL=$SAAS_DATABASE_URL"
           if [ "$SAAS_ALLOW_NEW_HOSTS" = "true" ]; then
@@ -222,6 +223,7 @@ jobs:
           LAST_GOOD_IMAGE="ghcr.io/${OWNER}/${REPO}/cloudnotes-saas:${SAAS_LAST_GOOD_SHA}"
           set -- deploy --app "$PAAS_APP" --image "$LAST_GOOD_IMAGE" \
             --replicas "${{ vars.SAAS_PRODUCTION_REPLICAS || '2' }}" \
+            --mem "${{ vars.SAAS_PRODUCTION_MEM || '256' }}" \
             --env "SECRET_KEY=$SAAS_SECRET_KEY" \
             --env "DATABASE_URL=$SAAS_DATABASE_URL"
           if [ "$SAAS_ALLOW_NEW_HOSTS" = "true" ]; then
