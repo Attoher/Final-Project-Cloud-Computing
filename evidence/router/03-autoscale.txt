@@ -5,21 +5,22 @@ offered 70.0/s: ok 8400, errors 0 (0.0%)
 offered 150.0/s: ok 22500, errors 0 (0.0%)
 
 === scaling actions
-14:22:04 0.0 req/s for 2 rounds: scale down to 1
-14:23:24 70.1 req/s > 1 x 20.0: scale up to 4
-14:24:24 150.0 req/s > 4 x 20.0: scale up to 8
-14:26:57 70.0 req/s for 2 rounds: scale down to 7
-14:27:17 70.0 req/s for 2 rounds: scale down to 6
-14:27:21 container host ctr-tenant-a-2 is empty: deleting it
-14:27:37 70.0 req/s for 2 rounds: scale down to 5
-14:27:57 10.0 req/s for 2 rounds: scale down to 4
-14:28:17 6.5 req/s for 2 rounds: scale down to 3
-14:28:37 0.0 req/s for 2 rounds: scale down to 2
-14:28:57 0.0 req/s for 2 rounds: scale down to 1
+12:11:17 70.0 req/s > 1 x 20.0: scale up to 4
+12:12:27 93.3 req/s > 4 x 20.0: scale up to 5
+12:12:37 150.1 req/s > 5 x 20.0: scale up to 8
+12:14:57 70.0 req/s for 2 rounds: scale down to 7
+12:15:17 69.9 req/s for 2 rounds: scale down to 6
+12:15:37 69.0 req/s for 2 rounds: scale down to 5
+12:15:56 10.1 req/s for 2 rounds: scale down to 4
+12:16:16 0.0 req/s for 2 rounds: scale down to 3
+12:16:36 0.0 req/s for 2 rounds: scale down to 2
+12:16:57 0.0 req/s for 2 rounds: scale down to 1
+12:17:01 container host ctr-tenant-a-2 is empty: deleting it
 
 === final
 app      demo
-url      http://192.168.1.7:47100/
-router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20002
+url      http://10.125.129.177:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20001
 replica  demo-1           ctr-tenant-a-1   ok  10.199.20.10:20000
+placement demo-1          group=paas-demo policy=spread mode=active by=plugin
 spread   1 replica(s) on 1 host(s): ctr-tenant-a-1 1

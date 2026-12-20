@@ -38,12 +38,12 @@ python3 paas/paas.py history
 ```
 
 `deploy` and `ensure` create or reconcile app replicas, an nginx router and the campus URL. They
-use `<app>-1`, `<app>-2`, ... for replicas and `<app>-router` for the router; each replica is
-strictly placed on a different container host. The router reports the actual campus URL as
+use `<app>-1`, `<app>-2`, ... for replicas and `<app>-router` for the router; replicas go to
+different container hosts first, and share one when the tenant may have no more hosts. The router reports the actual campus URL as
 `URL http://.../`. Provide `--campus-port` to require a fixed port; otherwise an existing URL is
 preserved or the tenant API assigns the next available port. New CaaS hosts are not created unless
-`--allow-new-hosts` is explicitly supplied. Strict spread fails rather than co-locating replicas
-when the active Cloud placement scheduler cannot satisfy the group.
+`--allow-new-hosts` is explicitly supplied. Without room on the existing hosts, the command then
+fails before it creates anything.
 
 All automation commands return process status `0` on success and a non-zero status on login,
 HTTP, timeout, placement or job failure. The `--json` option is supported only by `list` and

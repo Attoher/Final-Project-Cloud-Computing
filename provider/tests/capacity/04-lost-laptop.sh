@@ -28,7 +28,7 @@ host_of_big() { vdc GET /addon/containers/big | python3 -c 'import sys, json; pr
     del big; $SD --apply; exit 1
   fi
   h "the laptop is pulled ($NODE off)"
-  $K stop "$NODE" 2>&1 | tail -1
+  pull_spoke "$NODE"
   T0=$SECONDS
   h "step 1, notice: the hub marks the spoke NotReady; scale-down.sh shows the host LOST"
   until [ "$(node_state "$NODE")" = NotReady ]; do sleep 3; done
@@ -48,7 +48,7 @@ for c in d if isinstance(d, list) else d.get("containers", []):
   echo "capacity recovered after $((SECONDS - T0)) s (the workload itself is recreated by its owner: PaaS / IaC)"
   h "step 3, the laptop comes back: rejoin, wait until Ready, remove the orphans"
   echo "(if the kit was updated while it was off: ./cluster.sh update spokes, see the runbook)"
-  $K start "$NODE" 2>&1 | tail -1
+  return_spoke "$NODE"
   until [ "$(node_state "$NODE")" = Ready ]; do sleep 3; done
   echo "$NODE Ready again"
   provider/fix-tunnel-offload.sh

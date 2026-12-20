@@ -8,10 +8,11 @@ GROUP=router
 . "$(dirname "$0")/../../../provider/tests/common.sh"
 need_cluster
 : "${PORT:=47100}"
+need_hosts
 $P delete "$APP" >/dev/null 2>&1
 
 { echo "### create $APP: traefik/whoami, 2 replicas, campus port $PORT"
-  $P create "$APP" traefik/whoami --port 80 --replicas 2 --campus-port "$PORT"
+  $P create "$APP" traefik/whoami --port 80 --replicas 2 --allow-new-hosts --campus-port "$PORT"
   $P status "$APP"
   RA=$(router_addr)
   h "6 requests through the router: which replica answered"

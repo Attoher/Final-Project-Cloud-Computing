@@ -17,17 +17,17 @@ rm -f "$CSV"
 
 {
 h "0. start: $REPLICAS replicas"
-$P scale "$APP" "$REPLICAS"
+$P scale "$APP" "$REPLICAS" --allow-new-hosts --yes
 $P status "$APP"
 h "1. load $RATE req/s through the router for $SECONDS_LOAD s, in the background"
 python3 paas/router/loadgen.py "http://$RA/" --phases "$SECONDS_LOAD:$RATE" --csv "$CSV" >/dev/null 2>&1 &
 LG=$!
 sleep 10
 h "2. rollout $APP $GOOD (a good image)"
-time $P rollout "$APP" "$GOOD"
+time $P rollout "$APP" "$GOOD" --allow-new-hosts
 $P status "$APP"
 h "3. rollout $APP $BAD (a bad image): must stop and keep the old replicas"
-$P rollout "$APP" "$BAD"; echo "exit code $?"
+$P rollout "$APP" "$BAD" --allow-new-hosts; echo "exit code $?"
 $P status "$APP"
 wait $LG
 h "4. requests during both rollouts (from loadgen, per 10 s)"

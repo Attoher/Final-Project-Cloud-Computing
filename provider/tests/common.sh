@@ -9,7 +9,9 @@ cd "$ROOT" || exit 1
 NAME=$(basename "$0" .sh)
 D=evidence/$GROUP
 OUT=$D/$NAME.txt
-K=vdc-cluster/cluster.sh
+export VDC_KIT=${VDC_KIT:-$ROOT/vdc-cluster}     # the kit that runs the hub, if it is in another folder
+K=$VDC_KIT/cluster.sh
+[ -x "$K" ] || { echo "no kit at $VDC_KIT (set VDC_KIT)" >&2; exit 1; }
 SD=provider/capacity/scale-down.sh
 OR=provider/capacity/orphans.sh
 P=paas/router/paasrouter.py
@@ -64,8 +66,8 @@ need_cluster() {   # the cluster answers, tenant-a exists, VDC_USER / VDC_PASS /
 }
 make_tenant() {   # first run: tenant-a with VDC_USER as its admin
   local admin code
-  admin=$(try_login admin <vdc-cluster/state/cloud/admin-password)
-  [ -n "$admin" ] || die "the admin login failed (vdc-cluster/state/cloud/admin-password)"
+  admin=$(try_login admin <"$VDC_KIT/state/cloud/admin-password")
+  [ -n "$admin" ] || die "the admin login failed ($VDC_KIT/state/cloud/admin-password)"
   code=$(python3 -c 'import json, os; print(json.dumps(dict(name="tenant-a", vni=199, subnet="10.199.20.0/24",
       admin_username=os.environ["VDC_USER"], admin_password=os.environ["VDC_PASS"])))' |
     curl -s -o /dev/null -w '%{http_code}' -X POST $API/provider/tenants -H "Authorization: Bearer $admin" \
@@ -73,11 +75,28 @@ make_tenant() {   # first run: tenant-a with VDC_USER as its admin
   case $code in
     201) echo "tenant-a created, with user $VDC_USER" ;;
     409) rm -f $LOGIN
-         die "tenant-a or $VDC_USER exists and this password is wrong. A new one: sudo vdc-portal/vdc-passwd.sh -k vdc-cluster $VDC_USER" ;;
+         die "tenant-a or $VDC_USER exists and this password is wrong. A new one: sudo vdc-portal/vdc-passwd.sh -k $VDC_KIT $VDC_USER" ;;
     *)   die "creating tenant-a failed (HTTP $code)" ;;
   esac
 }
 node_state() { $K hubctl nodes | awk -v n="$1" '$1==n {print $4}'; }
+on_this_pc() { [ -f "$VDC_KIT/state/vms/$1.env" ]; }
+ask_enter() { read -rp "$1" _ </dev/tty || { echo "no terminal to ask on"; exit 1; }; }
+pull_spoke() {   # NODE: powered off if it is a VM of this PC; else someone unplugs its laptop
+  if on_this_pc "$1"; then $K stop "$1" 2>&1 | tail -1
+  else
+    echo "$1 is on another laptop: unplug its network cable"
+    ask_enter ">>> UNPLUG the cable of the laptop with $1, and press Enter at that moment: "
+    echo "  $1  cable unplugged"
+  fi
+}
+return_spoke() {   # NODE
+  if on_this_pc "$1"; then $K start "$1" 2>&1 | tail -1
+  else
+    ask_enter ">>> PLUG the cable of the laptop with $1 back in, then press Enter: "
+    echo "  $1  cable plugged in again"
+  fi
+}
 need_spokes() {   # N: at least N spokes Ready
   local n; n=$($K hubctl nodes | awk '$1 ~ /^hv/ && $4 == "Ready"' | wc -l)
   [ "$n" -ge "$1" ] || die "$n spoke(s) Ready, this test needs $1: sudo $K start hv101 (and hv102)"
@@ -130,11 +149,29 @@ print(" ".join(h["name"] for h in json.load(sys.stdin) if h["status"] == "error"
 
 # ---- the PaaS app
 router_addr() { $P status "$APP" 2>/dev/null | awk '$1=="router" {print $5}'; }
+need_hosts() {   # start the tenant's container hosts that are shut off (after a restart of the hub host)
+  local n ip i
+  while read -r n ip; do
+    [ -n "$n" ] || continue
+    echo "container host $n is off: starting it"
+    vdc POST "/tenant/vms/$n/start" >/dev/null
+    for ((i = 0; i < 40; i++)); do
+      timeout 2 bash -c "</dev/tcp/$ip/22" 2>/dev/null && break
+      sleep 3
+    done
+    [ "$i" -lt 40 ] || die "$n does not answer: is its node Ready? (provider/runbook-capacity.md)"
+    sleep 15        # its containers come back by their restart policy
+  done < <(vdc GET "/tenant/vms?state=true" | python3 -c 'import sys, json
+for v in json.load(sys.stdin):
+    if v["name"].startswith("ctr-") and v.get("state") != "running": print(v["name"], v.get("ip"))')
+}
 need_app() {   # the app behind its router; sets RA, the router's address
+  need_hosts
   RA=$(router_addr)
   if [ -z "$RA" ]; then
-    echo "app $APP is missing: creating it"
-    $P create "$APP" traefik/whoami --port 80 --replicas 2 --campus-port "${PORT:-47100}" || die "could not create $APP"
+    echo "app $APP is missing or has no router: creating it"
+    $P delete "$APP" >/dev/null 2>&1        # what a failed run left of it
+    $P create "$APP" traefik/whoami --port 80 --replicas 2 --allow-new-hosts --campus-port "${PORT:-47100}" || die "could not create $APP"
     RA=$(router_addr)
   fi
   [ -n "$RA" ] || die "no router for $APP"

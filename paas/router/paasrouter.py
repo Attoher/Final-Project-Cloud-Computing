@@ -137,17 +137,23 @@ def endpoint(c):
     return f"{c['address']}:{c['ports'][0]['host_port']}"
 
 
+def group_of(c):
+    return (c.get("placement") or {}).get("group")
+
+
 def app_spec(app, cs):
-    """what a new replica runs: the newest replica's settings, else what the router keeps in its env"""
+    """what a new replica runs: the newest replica's settings, else what the router keeps in its env.
+    The placement group is the app's: a replica that shares a host has none of its own."""
     reps = [c for c in replicas_of(app, cs) if c["status"] == "running"]
+    rt = router_of(app, cs)
+    kept = json.loads(base64.b64decode(rt["env"]["APP_SPEC"])) if rt and "APP_SPEC" in (rt.get("env") or {}) else None
     if reps:
         r = reps[-1]
-        placement = r.get("placement") or {}
+        group = next((group_of(c) for c in reps if group_of(c)), None) or (kept or {}).get("placement_group")
         return dict(image=r["image"], command=r["command"], env=r["env"], cpus=r["cpus"], mem_mb=r["mem_mb"],
-                    port=r["ports"][0]["port"], placement_group=placement.get("group"))
-    rt = router_of(app, cs)
-    if rt and "APP_SPEC" in rt["env"]:
-        return json.loads(base64.b64decode(rt["env"]["APP_SPEC"]))
+                    port=r["ports"][0]["port"], placement_group=group)
+    if kept:
+        return kept
     raise Fail(f"no replica and no router of {app}: create it first")
 
 
@@ -300,25 +306,28 @@ def ensure_campus_port(api, rt, requested_port=None):
 
 
 def verify_spread(api, app, placement_group, expected):
-    cs = containers(api)
-    reps = replicas_of(app, cs)
+    """every replica is placed; those of the placement group sit on distinct hosts that the active
+    spread policy placed. Replicas that share a host (no group) are allowed; all on one is logged."""
+    reps = replicas_of(app, containers(api))
     if len(reps) != expected:
         raise Fail(f"expected {expected} replicas for {app}, found {len(reps)}")
-    replica_hosts = [c.get("host") for c in reps]
-    if None in replica_hosts or len(set(replica_hosts)) != len(reps):
-        raise Fail(f"strict spread failed: {app} replicas are not on distinct container hosts")
-
+    if any(not c.get("host") for c in reps):
+        raise Fail(f"a replica of {app} has no container host")
     hosts = {h["name"]: h for h in api.call("GET", ADDON + "/hosts")}
-    for replica in reps:
-        if (replica.get("placement") or {}).get("group") != placement_group:
+    grouped = [c for c in reps if group_of(c)]
+    if len({c["host"] for c in grouped}) != len(grouped):
+        raise Fail(f"spread failed: replicas of {app} in one placement group share a container host")
+    for replica in grouped:
+        if group_of(replica) != placement_group:
             raise Fail(f"replica {replica['name']} does not report placement group {placement_group}")
-        host = hosts.get(replica["host"])
-        placement = host.get("placement") if host else None
-        scheduler = placement.get("scheduler") or {} if isinstance(placement, dict) else {}
-        if (not host or not isinstance(placement, dict) or placement.get("group") != placement_group
-                or scheduler.get("policy") != "spread" or scheduler.get("mode") != "active"
-                or scheduler.get("by") != "plugin"):
+        placement = (hosts.get(replica["host"]) or {}).get("placement") or {}
+        scheduler = placement.get("scheduler") or {}
+        if (placement.get("group") != placement_group or scheduler.get("policy") != "spread"
+                or scheduler.get("mode") != "active" or scheduler.get("by") != "plugin"):
             raise Fail(f"host {replica['host']} does not confirm active spread placement")
+    if expected > 1 and len({c["host"] for c in reps}) == 1:
+        log(f"warning: all {expected} replicas of {app} are on {reps[0]['host']}: the app stops if that host is "
+            "lost (more --max-hosts and quota, or --allow-new-hosts)")
     return reps
 
 
@@ -335,9 +344,9 @@ def plan_app(api, app, image, port, replicas, mem, cpus, env, campus_port):
         return True
 
     current = app_spec(app, cs)
-    if current.get("placement_group") != group:
+    if current.get("placement_group") not in (None, group):
         raise Fail(
-            f"existing {app} is not managed with strict placement group {group}; "
+            f"existing {app} uses another placement group than {group}; "
             "remove or migrate it explicitly"
         )
     if (current.get("port") != port or current.get("mem_mb") != mem
@@ -408,9 +417,9 @@ def ensure_app(api, app, image, port, replicas, mem, cpus, env, campus_port,
         rt = create_router(api, app, desired, eps, campus_port)
     else:
         current = app_spec(app, cs)
-        if current.get("placement_group") != group:
+        if current.get("placement_group") not in (None, group):
             raise Fail(
-                f"existing {app} is not managed with strict placement group {group}; "
+                f"existing {app} uses another placement group than {group}; "
                 "remove or migrate it explicitly"
             )
         desired = dict(current, image=image,
@@ -507,43 +516,60 @@ def drop_broken_hosts(api):
                 log(f"  not deleted: {e}")
 
 
-def add_replicas(api, app, n, spec, allow_new_hosts=False):
-    """n new replicas, created in parallel (the add-on runs each in its own job)"""
+def place_replicas(api, n, spec, allow_new_hosts, spread_to_new_hosts):
+    """how many of n new replicas go where: (apart, now, later)
+      apart  in the app's placement group: each on a container host without another group member,
+             a new one if the tenant may have more hosts
+      now    share a host that has room at the moment
+      later  wait for the new hosts of `apart`, then share those
+    Spreading comes first; sharing lets the app grow past the number of hosts a tenant may have."""
+    group, mem = spec.get("placement_group"), spec.get("mem_mb", 64)
+    if not group:
+        return 0, n, 0
+    cs = containers(api)
+    used = {c.get("host") for c in cs if group_of(c) == group and c.get("status") != "error"}
+    hosts = api.call("GET", ADDON + "/hosts")
+    ready = [h for h in hosts if h["status"] == "ready"]
+    unused = [h for h in ready if group_of(h) == group and h["name"] not in used and h.get("free_mb", 0) >= mem]
+    more = 0
+    if allow_new_hosts:
+        more = max(0, api.call("GET", ADDON + "/config").get("max_hosts", 2)
+                   - len([h for h in hosts if h["status"] != "deleting"]))
+    apart = min(n, len(unused) + (more if spread_to_new_hosts else 0))
+    kept = {h["name"] for h in unused[:apart]}               # room that the replicas of the group take
+    slots = sum(max(0, h.get("free_mb", 0) - (mem if h["name"] in kept else 0)) // mem for h in ready)
+    now = min(n - apart, slots)
+    later = n - apart - now
+    if later and not allow_new_hosts:
+        raise Fail(f"no room for {later} of {n} replica(s): placement group {group} needs 1 new container "
+                   "host or more; pass --allow-new-hosts to approve host provisioning")
+    return apart, now, later
+
+
+# what the add-on or the cloud API answers when a host cannot be had (not: a bad image)
+NO_HOST = re.compile(r"placement|hosts allowed|quota|RAM free|no Ready node|container host", re.I)
+
+
+def add_replicas(api, app, n, spec, allow_new_hosts=False, spread_to_new_hosts=True):
+    """n new replicas, created in parallel (the add-on runs each in its own job), on different
+    container hosts as far as the tenant's hosts allow (place_replicas)"""
     drop_broken_hosts(api)
-    placement_group = spec.get("placement_group")
-    if placement_group:
-        cs = containers(api)
-        used_group_hosts = {
-            c.get("host") for c in cs
-            if (c.get("placement") or {}).get("group") == placement_group
-            and c.get("status") != "error"
-        }
-        group_hosts = [
-            h for h in api.call("GET", ADDON + "/hosts")
-            if (h.get("placement") or {}).get("group") == placement_group
-            and h.get("status") == "ready"
-            and h.get("free_mb", 0) >= spec.get("mem_mb", 64)
-        ]
-        unused_hosts = len(group_hosts) - len(used_group_hosts)
-        if n > unused_hosts and not allow_new_hosts:
-            raise Fail(
-                f"strict placement group {placement_group} needs {n - unused_hosts} new "
-                "container host(s); pass --allow-new-hosts to approve host provisioning"
-            )
+    apart, now, later = place_replicas(api, n, spec, allow_new_hosts, spread_to_new_hosts)
     taken = [c["name"] for c in containers(api)]
     names = []
     for _ in range(n):
         names.append(f"{app}-{free_index(app, taken + names)}")
-    body = lambda nm: {"name": nm, "image": spec["image"], "command": spec.get("command") or [], "env": spec.get("env") or {},
-                       "cpus": spec.get("cpus", 0.25), "mem_mb": spec.get("mem_mb", 64), "ports": [spec["port"]],
-                       "expose": "internal",
-                       **({"placement": {"group": placement_group}} if placement_group else {})}
+    group = spec.get("placement_group")
+    body = lambda nm, grouped: {
+        "name": nm, "image": spec["image"], "command": spec.get("command") or [], "env": spec.get("env") or {},
+        "cpus": spec.get("cpus", 0.25), "mem_mb": spec.get("mem_mb", 64), "ports": [spec["port"]],
+        "expose": "internal", **({"placement": {"group": group}} if grouped else {})}
     log(f"replicas: adding {', '.join(names)}")
-    ok = []
+    ok, no_host = [], []
 
-    def one(nm):
+    def one(nm, grouped):
         try:
-            api.wait(api.call("POST", ADDON, body(nm)))
+            api.wait(api.call("POST", ADDON, body(nm, grouped)))
             ok.append(nm)
         except Fail as e:
             log(f"replica {nm} failed: {e}")
@@ -551,10 +577,21 @@ def add_replicas(api, app, n, spec, allow_new_hosts=False):
                 api.wait(api.call("DELETE", f"{ADDON}/{nm}", ok404=True), 300)   # don't keep an error record
             except Fail:
                 pass
+            if grouped and NO_HOST.search(str(e)):
+                no_host.append(nm)
 
-    with ThreadPoolExecutor(max_workers=max(1, n)) as ex:
-        list(ex.map(one, names))
-    return ok
+    def run(batch):
+        if batch:
+            with ThreadPoolExecutor(max_workers=len(batch)) as ex:
+                list(ex.map(lambda b: one(*b), batch))
+
+    run([(nm, True) for nm in names[:apart]] + [(nm, False) for nm in names[apart:apart + now]])
+    run([(nm, False) for nm in names[apart + now:]])
+    if no_host:                              # the quota or the spokes have no room for that host
+        log(f"no host of its own for {', '.join(sorted(no_host))}: sharing a host instead")
+        drop_broken_hosts(api)
+        run([(nm, False) for nm in sorted(no_host)])
+    return sorted(ok, key=names.index)
 
 
 def remove_containers(api, names):
@@ -567,9 +604,21 @@ def remove_containers(api, names):
         list(ex.map(one, names))
 
 
+def to_remove(reps, k):
+    """the k replicas that go first when scaling down: the newest one that shares a host with another
+    replica, then the newest, so what stays is spread over the hosts as long as possible"""
+    left, gone = list(reps), []
+    for _ in range(k):
+        on = [c["host"] for c in left]
+        c = next((c for c in reversed(left) if on.count(c["host"]) > 1), left[-1])
+        left.remove(c)
+        gone.append(c["name"])
+    return gone
+
+
 def scale(api, app, n, allow_new_hosts=False, yes=False):
-    if n < 2:
-        raise Fail("routed apps require at least two replicas for strict host spread")
+    if n < 1:
+        raise Fail("an app needs at least one replica")
     cs, vms = containers(api), host_states(api)
     reps = [c for c in replicas_of(app, cs) if healthy(c, vms)]
     if n > len(reps):
@@ -581,7 +630,7 @@ def scale(api, app, n, allow_new_hosts=False, yes=False):
                 raise Fail("scaling down removes replicas; use --yes to approve")
             if input(f"Remove {len(reps) - n} replica(s) from {app}? (y/n): ").strip().lower() != "y":
                 raise Fail("scaling down cancelled")
-        gone = [c["name"] for c in reps[n:]]                          # the newest go first
+        gone = to_remove(reps, len(reps) - n)
         log(f"replicas: removing {', '.join(gone)} (router first, so no new request goes to them)")
         sync(api, app, cs, vms, exclude=set(gone))
         remove_containers(api, gone)
@@ -601,10 +650,11 @@ def wait_answering(api, names, timeout=90):
 
 
 def rollout(api, app, image, env=None, allow_new_hosts=False):
-    """rolling update: one replica at a time, start a new one with the new image, put it behind the
-    router once it answers, then take an old one out of the router and delete it. The app keeps at
-    least as many answering replicas as before. If a new replica does not answer, stop: delete it,
-    keep the old ones, and fail (the deploy pipeline then rolls back)."""
+    """rolling update. First one extra replica with the new image: if it does not answer (a bad image),
+    it is deleted, the old ones stay, and this fails (the deploy pipeline then rolls back). Then each
+    old replica in turn leaves the router, is deleted, and a new one takes its place, on the host it
+    had if it was alone there. The extra one goes last. So the app never has fewer answering replicas
+    than before, stays spread, and needs no extra container host, only room for one more replica."""
     cs, vms = containers(api), host_states(api)
     old = [c["name"] for c in replicas_of(app, cs)]
     if not old:
@@ -612,16 +662,23 @@ def rollout(api, app, image, env=None, allow_new_hosts=False):
     spec = app_spec(app, cs)
     spec = dict(spec, image=image, env={**(spec.get("env") or {}), **(env or {})})
     log(f"rollout {app}: {len(old)} replica(s) to {image}, one at a time")
-    for i, nm in enumerate(old, 1):
-        new = add_replicas(api, app, 1, spec, allow_new_hosts)
+
+    def new_one(done, kept):
+        new = add_replicas(api, app, 1, spec, allow_new_hosts, spread_to_new_hosts=False)
         if not new or not wait_answering(api, new):
             remove_containers(api, new)
             sync(api, app)
-            raise Fail(f"rollout {app}: the new replica does not answer; stopped after {i - 1} of {len(old)}, "
-                       f"old replicas kept")
-        sync(api, app, exclude={nm})           # the new one in, the old one out: no request goes to it now
+            raise Fail(f"rollout {app}: the new replica does not answer; stopped after {done} of {len(old)}, {kept}")
+        return new[0]
+
+    extra = new_one(0, "old replicas kept")
+    for i, nm in enumerate(old, 1):
+        sync(api, app, exclude={nm})           # the new ones in, the old one out: no request goes to it now
         remove_containers(api, [nm])
-        log(f"rollout {app}: {i}/{len(old)} done ({nm} -> {new[0]})")
+        new = new_one(i - 1, f"{extra} stays in place of {nm}")
+        log(f"rollout {app}: {i}/{len(old)} done ({nm} -> {new})")
+    sync(api, app, exclude={extra})
+    remove_containers(api, [extra])
     log(f"rollout {app}: finished, every replica runs {image}")
 
 
@@ -698,7 +755,7 @@ def heal(api, app):
     if router_bad:
         create_router(api, app, spec, [endpoint(c) for c in reps if c["name"] not in bad], cp)
     if lost:
-        add_replicas(api, app, len(lost), spec)
+        add_replicas(api, app, len(lost), spec, allow_new_hosts=True)       # in place of the host that was lost
     sync(api, app)
     return True
 
@@ -707,8 +764,8 @@ def heal(api, app):
 def cmd_create(api, a):
     if not NAME.fullmatch(a.app):
         raise Fail("APP: a-z, 0-9 and -, starting with a letter, at most 23 characters")
-    if a.replicas < 2:
-        raise Fail("routed apps require at least two replicas for strict host spread")
+    if a.replicas < 1:
+        raise Fail("an app needs at least one replica")
     if (a.mem < 32 or a.cpus < 0.1
             or (a.campus_port is not None and not 1 <= a.campus_port <= 65535)):
         raise Fail("memory, CPUs, or campus port is outside the supported range")
@@ -773,7 +830,9 @@ def cmd_status(api, a):
               f"{endpoint(c) if placed(c) else c['status']}")
         placement = host_info.get(c["host"], {}).get("placement") or {}
         scheduler = placement.get("scheduler") or {}
-        if placement.get("group"):
+        if placement.get("group") and not group_of(c):
+            print(f"placement {c['name']:<15} shares this host")
+        elif placement.get("group"):
             print(f"placement {c['name']:<15} group={placement['group']} "
                   f"policy={scheduler.get('policy', 'unknown')} mode={scheduler.get('mode', 'unknown')} "
                   f"by={scheduler.get('by', 'unknown')}")
@@ -855,8 +914,8 @@ def cmd_autoscale(api, a):
     replica at a time, after the rate has asked for fewer for --down-after rounds in a row. Each
     round also checks that the router and the replicas answer, and heals after two failed rounds.
     Stops cleanly on Ctrl-C or SIGTERM (a script's `cmd &` ignores SIGINT, so use kill -TERM)."""
-    if a.min < 2 or a.max < a.min:
-        raise Fail("autoscaling requires --min >= 2 and --max >= --min")
+    if a.min < 1 or a.max < a.min:
+        raise Fail("autoscaling requires --min >= 1 and --max >= --min")
     def _stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, _stop)

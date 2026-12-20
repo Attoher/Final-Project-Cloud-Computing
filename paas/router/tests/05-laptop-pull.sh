@@ -13,7 +13,6 @@ GROUP=router
 : "${N:=9}" "${RATE:=20}" "${LIMIT:=600}"
 need_cluster
 need_spokes 2
-need_web
 no_big
 need_app
 RH=$($P status "$APP" | awk '$1=="router" {print $3}')
@@ -23,7 +22,7 @@ rm -f "$D/$NAME-load.csv" "$D/$NAME-autoscale.csv"
 h "0. the spokes"
 $K hubctl nodes
 h "1. scale to $N: the first container host fills up, so a second one comes (placed by spread)"
-$P scale "$APP" "$N"
+$P scale "$APP" "$N" --allow-new-hosts --yes
 $P status "$APP"
 $K hubctl vms
 LOSTHOST=$($P status "$APP" | awk -v r="$RH" '$1=="replica" && $3!=r {print $3; exit}')
@@ -36,14 +35,15 @@ h "2. load $RATE req/s; the autoscaler holds $N replicas (heals after 2 failed r
 SECS=$((LIMIT + 120))
 python3 paas/router/loadgen.py "http://$RA/" --phases "$SECS:$RATE" --csv "$D/$NAME-load.csv" >/dev/null 2>&1 &
 LG=$!
-$P autoscale "$APP" --min "$N" --max "$N" --interval 10 --no-host-scale-down --csv "$D/$NAME-autoscale.csv" \
+$P autoscale "$APP" --min "$N" --max "$N" --interval 10 --allow-new-hosts --no-host-scale-down --csv "$D/$NAME-autoscale.csv" \
    >"$D/$NAME-autoscaler-log.txt" 2>&1 &
 AS=$!
 trap 'kill -TERM $AS $LG 2>/dev/null' EXIT
 sleep 30
 h "3. PULL: $NODE powered off"
 T0=$(date +%s)
-$K stop "$NODE" 2>&1 | tail -1
+pull_spoke "$NODE"
+on_this_pc "$NODE" || T0=$(date +%s)      # from the moment Enter was pressed
 while :; do
   sleep 10
   s=$($P status "$APP" 2>&1)
@@ -62,14 +62,14 @@ cat "$D/$NAME-autoscaler-log.txt"
 h "5. requests during the pull (from loadgen, per 10 s; the pull is about 30 s in)"
 per_10s "$D/$NAME-load.csv"
 h "6. the laptop comes back: rejoin, wait until Ready, remove the orphans (Part 1 runbook)"
-$K start "$NODE" 2>&1 | tail -1
+return_spoke "$NODE"
 until [ "$(node_state "$NODE")" = Ready ]; do sleep 3; done
 echo "$NODE Ready again"
 provider/fix-tunnel-offload.sh
 $OR
 $OR --apply
 h "7. back to 1 replica, empty hosts deleted"
-$P scale "$APP" 1
+$P scale "$APP" 1 --yes
 $SD --apply
 $K hubctl vms
 } 2>&1 | tee "$OUT"

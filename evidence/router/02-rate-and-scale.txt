@@ -1,37 +1,43 @@
 ### rate, idle
 demo: 0.0 requests/s over 5.0 s
 
-### 14:20:55 rate while ab sends 3000 requests, 20 at a time
-demo: 499.9 requests/s over 6.0 s
+### 12:26:17 rate while ab sends 3000 requests, 20 at a time
+demo: 499.8 requests/s over 6.0 s
 Complete requests:      3000
 Failed requests:        0
-Requests per second:    3437.25 [#/sec] (mean)
+Requests per second:    2619.06 [#/sec] (mean)
 
-### 14:21:01 scale to 4
-14:21:01 replicas: adding demo-3, demo-4
-14:21:05 router demo-router: 4 upstream(s) 10.199.20.10:20000 10.199.20.10:20001 10.199.20.10:20003 10.199.20.10:20004
+### 12:26:23 scale to 4
+12:26:24 replicas: adding demo-3, demo-4
+12:26:28 router demo-router: 4 upstream(s) 10.199.20.10:20000 10.199.20.11:20000 10.199.20.10:20002 10.199.20.10:20003
 app      demo
-url      http://192.168.1.7:47100/
-router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20002
+url      http://10.125.129.177:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20001
 replica  demo-1           ctr-tenant-a-1   ok  10.199.20.10:20000
-replica  demo-2           ctr-tenant-a-1   ok  10.199.20.10:20001
-replica  demo-3           ctr-tenant-a-1   ok  10.199.20.10:20003
-replica  demo-4           ctr-tenant-a-1   ok  10.199.20.10:20004
-spread   4 replica(s) on 1 host(s): ctr-tenant-a-1 4
+placement demo-1          group=paas-demo policy=spread mode=active by=plugin
+replica  demo-2           ctr-tenant-a-2   ok  10.199.20.11:20000
+placement demo-2          group=paas-demo policy=spread mode=active by=plugin
+replica  demo-3           ctr-tenant-a-1   ok  10.199.20.10:20002
+placement demo-3          shares this host
+replica  demo-4           ctr-tenant-a-1   ok  10.199.20.10:20003
+placement demo-4          shares this host
+spread   4 replica(s) on 2 host(s): ctr-tenant-a-1 3, ctr-tenant-a-2 1
 
-### 14:21:06 8 requests: shared over 4 replicas
+### 12:26:29 8 requests: shared over 4 replicas
       3 X-Upstream: 10.199.20.10:20000
-      2 X-Upstream: 10.199.20.10:20001
-      2 X-Upstream: 10.199.20.10:20003
-      1 X-Upstream: 10.199.20.10:20004
+      2 X-Upstream: 10.199.20.10:20002
+      1 X-Upstream: 10.199.20.10:20003
+      2 X-Upstream: 10.199.20.11:20000
 
-### 14:21:06 scale to 2 with 300 requests/s running: none may fail
-14:21:10 replicas: removing demo-3, demo-4 (router first, so no new request goes to them)
-14:21:11 router demo-router: 2 upstream(s) 10.199.20.10:20000 10.199.20.10:20001
+### 12:26:30 scale to 2 with 300 requests/s running: none may fail
+12:26:33 replicas: removing demo-4, demo-3 (router first, so no new request goes to them)
+12:26:35 router demo-router: 2 upstream(s) 10.199.20.10:20000 10.199.20.11:20000
 scale down: ok 4500, errors 0
 app      demo
-url      http://192.168.1.7:47100/
-router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20002
+url      http://10.125.129.177:47100/
+router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20001
 replica  demo-1           ctr-tenant-a-1   ok  10.199.20.10:20000
-replica  demo-2           ctr-tenant-a-1   ok  10.199.20.10:20001
-spread   2 replica(s) on 1 host(s): ctr-tenant-a-1 2
+placement demo-1          group=paas-demo policy=spread mode=active by=plugin
+replica  demo-2           ctr-tenant-a-2   ok  10.199.20.11:20000
+placement demo-2          group=paas-demo policy=spread mode=active by=plugin
+spread   2 replica(s) on 2 host(s): ctr-tenant-a-1 1, ctr-tenant-a-2 1

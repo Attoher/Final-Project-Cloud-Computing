@@ -33,8 +33,9 @@ python3 paas/paas.py delete demo --yes
 
 `deploy` and `ensure` create or reconcile both `<app>-1`, `<app>-2`, ... and `<app>-router`,
 then print the URL returned by the campus-port API. The URL is preserved on subsequent ensures.
-Pass `--campus-port` to require a known fixed port; app replicas require at least two distinct
-container hosts. New host creation is opt-in via `--allow-new-hosts`.
+Pass `--campus-port` to require a known fixed port. New host creation is opt-in via
+`--allow-new-hosts`; give it to `autoscale` too, or it stops at the room of the hosts that exist.
+How replicas are spread: see [Placement of replicas](#placement-of-replicas).
 
 The router also has its operational commands for scaling tests, healing and autoscaling:
 
@@ -43,7 +44,7 @@ P=paas/router/paasrouter.py
 $P rate demo
 $P rollout demo traefik/whoami:v1.10.1
 $P heal demo
-$P autoscale demo --min 2 --max 10 --target 20 --csv evidence/router/03-autoscale.csv
+$P autoscale demo --min 2 --max 10 --target 20 --allow-new-hosts --csv evidence/router/03-autoscale.csv
 ```
 
 Load test and graph:
@@ -68,7 +69,9 @@ The tests behind the evidence are in `paas/router/tests/`, one script per eviden
   header `X-Router-Key`, a random key kept in the router container's env; without it: 403
   (`evidence/router/01-create-and-route.txt`).
 - The campus port is fixed (`POST /tenant/ports` with `campus_port`), so a router recreated on
-  another host keeps the same URL.
+  another host keeps the same URL. The campus URL works from other devices on the campus network, not
+  from the hub PC itself (the kit forwards only what comes in from outside); there, use the router's
+  own address from `status`.
 
 ## CLI naming boundary
 
@@ -80,6 +83,16 @@ Why HTTP and not the add-on's `exec`: in vdc-host, `exec` only accepts a one-wor
 argument check, `need $# 3`, compares the wrong way round, so `exec NAME nginx -s reload` fails
 with `vdc-host: 3`), and it goes over SSH, which timed out on a busy host. The kit is not ours to
 change, so the router takes its updates over HTTP instead.
+
+## Placement of replicas
+
+Spread first, then share. A new replica goes to a container host without another replica of the
+app's placement group, on a new host if the tenant may have one more (`--max-hosts`, quota). When
+there is no such host, it shares one that has room. So two replicas survive the loss of a laptop,
+and the app can still grow past the number of hosts. `status` shows the group of each replica that
+has a host of its own. When scaling down, replicas that share a host go first.
+
+`heal` may always create a host, since it replaces one that was lost.
 
 ## Scaling rule
 
@@ -99,11 +112,12 @@ the rate. Target tracking:
   rounds it runs `heal`.
 
 Result (`evidence/router/03-*`, graph `03-autoscale-graph.svg`): a stepped load 15 → 70 → 150 → 70 → 10 req/s.
-Replicas went 1 → 4 → 8; at 8 the first host was full and a second container host came. When the
-load fell, replicas went down one by one to 1 and the empty host was deleted. All 32 100 requests
-were answered:
+Replicas went 1 → 4 → 5 → 8. The first step up also brought a second container host, since replicas
+spread first; the new replicas took requests 69 s after the decision, when that host was ready. The
+next steps shared the two hosts and took 4 s each. When the load fell, replicas went down one by one
+to 1 and the empty host was deleted: hosts 1 → 2 → 1. All 32 100 requests were answered:
 
-| Offered | Errors (2026-12-18, Ubuntu, keep-alive) | Errors (2026-12-10, WSL, a new connection per request) |
+| Offered | Errors (2026-12-20, Ubuntu, keep-alive) | Errors (2026-12-10, WSL, a new connection per request) |
 |---|---|---|
 | 10–15 req/s | 0 % | 0 % |
 | 70 req/s | 0 % | 1.5 % |
@@ -112,7 +126,7 @@ were answered:
 What limited us (for the report's Elasticity section):
 
 - **A new container host takes over a minute** (70 s on Ubuntu, about 80 s under WSL). Until it is
-  ready, the replicas there are get more than their share. Keeping one warm host
+  ready, the replicas there are get more than their share: one replica took 70 req/s for 69 s here. Keeping one warm host
   (`--keep-hosts 1`) or adding one before the load test removes that wait.
 - **The connection table of a container host**, for clients without keep-alive: see "Limits we
   know".
@@ -124,11 +138,12 @@ What limited us (for the report's Elasticity section):
 
 ## Rolling update
 
-`rollout APP IMAGE` replaces the replicas one at a time: start one new replica with the new
-image, wait until it answers, put it behind the router, take one old replica out of the router,
-delete it, repeat. The app never has fewer answering replicas than before. If a new replica does
-not answer within 90 s (bad image, crash), it stops, deletes the new one, keeps the old ones and
-exits non-zero, so the deploy pipeline can roll back.
+`rollout APP IMAGE` starts one extra replica with the new image and waits until it answers. If it
+does not within 90 s (bad image, crash), the rollout deletes it, keeps the old ones and exits
+non-zero, so the deploy pipeline can roll back. Then it replaces the replicas one at a time: take an
+old one out of the router, delete it, start a new one in its place, wait until it answers, put it
+behind the router. The extra one goes last. The app never has fewer answering replicas than before,
+and needs room for one more replica, not one more container host.
 
 This is the interface for the PaaS deploy owners: `deploy <app> <image>` on an existing app calls
 `rollout`; `scale` and `sync` keep the router in step after any other change. Replica names
@@ -136,7 +151,7 @@ This is the interface for the PaaS deploy owners: `deploy <app> <image>` on an e
 
 Result (`evidence/router/04-rolling-update.txt`), 3 replicas under 30 req/s for 200 s:
 
-- to `traefik/whoami:v1.10.1`: 3 replicas replaced in 26 s;
+- to `traefik/whoami:v1.10.1`: 3 replicas replaced in 42 s;
 - to `traefik/whoami:no-such-tag`: the first new replica failed, the rollout stopped (exit 1),
   the 3 old replicas kept serving;
 - requests during both: **6000 ok, 0 errors**.
@@ -162,20 +177,20 @@ service still lists the lost host as ready and could put new replicas there. Bef
 replicas, empty hosts in state `error` (a host whose VM could not be created) are deleted: they
 count against `--max-hosts` and would block every later new host.
 
-Result (`evidence/router/05-laptop-pull.txt`): 9 replicas, 7 on the hub's container host and 2 on
-a second host on spoke hv101; load 20 req/s through the router; hv101 powered off.
+Result (`evidence/router/05-laptop-pull.txt`, 2026-12-20): 9 replicas, 8 on the hub's container host
+and 1 on a second host on spoke hv101; load 20 req/s through the router; hv101 powered off.
 
 | After the pull | What happened |
 |---|---|
-| 0 s | hv101 off; the router skips its 2 replicas at once |
+| 0 s | hv101 off; the router skips its replica at once |
 | +1 s | first failed health round; the autoscaler holds scaling |
-| +15 s | second failed round: heal starts (rechecks 3 s later, so a slow host is not taken for lost) |
-| +29 s | heal deletes the 2 lost replicas; the lost host follows at +41 s |
-| +49 s | 2 new replicas asked; the container service creates a new host, placed by `spread` on hv102 |
-| **+112 s** | **all 9 replicas answer again, on hub + hv102** |
+| +16 s | second failed round: heal starts (rechecks 3 s later, so a slow host is not taken for lost) |
+| +30 s | heal deletes the lost replica; the lost host follows at +42 s |
+| +52 s | a new replica asked; the container service creates a new host, placed by `spread` on hv102 |
+| **+115 s** | **all 9 replicas answer again, on hub + hv102** |
 
-Requests during the whole test: **2836 ok, 4 errors (0.14 %)**, all in the first 20 s. Back on, hv101
-still had the old `ctr-tenant-a-2`, while the hub had a new one of that name on hv102; the last
+Requests during the whole test: **2898 ok, 2 errors (0.07 %)**, both in the first 20 s. Back on, hv101
+still has the old `ctr-tenant-a-2`, while the hub has a new one of that name on hv102; the last
 steps of the test find and remove the old one.
 
 The first attempt (`evidence/router/prev-run-wsl(archived)/archive/05a-laptop-pull-first-try.txt`) did not recover: the app kept answering
@@ -189,8 +204,10 @@ When the laptop comes back, run Part 1's `provider/capacity/orphans.sh --apply`
 
 ## Limits we know
 
-- **Placement evidence stops at tenant-visible VMs.** Every app replica is assigned a unique
-  placement group and the CaaS API refuses to co-locate group members. New container-host VMs
+- **Replicas that share a host are not balanced.** The container service puts them on the fullest
+  host that fits. With `--max-hosts 2` and other containers in the tenant, check `status`.
+- **Placement evidence stops at tenant-visible VMs.** The CaaS API refuses to co-locate replicas of
+  one placement group. New container-host VMs
   require the Cloud API's active `spread` plugin and the create job must confirm that result.
   The tenant APIs expose distinct container-host VM names and scheduler results, not the physical
   laptop/node identity. Verify the VM spread in the demo; physical laptop placement needs

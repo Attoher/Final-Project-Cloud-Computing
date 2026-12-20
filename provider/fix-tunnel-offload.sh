@@ -8,7 +8,7 @@
 set -u
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
-K=vdc-cluster/cluster.sh
+K=${VDC_KIT:-vdc-cluster}/cluster.sh
 rc=0
 nodes=$($K hubctl nodes </dev/null | tr -d '\r' | awk '$4 == "Ready" {print $1}')
 [ -n "$nodes" ] || { echo "tunnel offload: no Ready node" >&2; exit 1; }
