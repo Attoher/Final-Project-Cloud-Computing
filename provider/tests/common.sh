@@ -147,6 +147,7 @@ drop_base() {   # web and big, the base load of the capacity tests, would keep a
   for c in web big extra; do
     if has $c; then echo "container $c is left from the capacity tests: deleting it"; del $c || die "could not delete $c"; fi
   done
+  $SD --apply       # the host web leaves empty counts for --max-hosts: the app's replicas would share one host
 }
 need_room() {   # N: the tenant has N container hosts, or the Ready nodes have the RAM for the rest
   local have slots

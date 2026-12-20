@@ -1,0 +1,16 @@
+NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
+hub      10.20.0.2      52:54:00:20:00:02 Ready     0      1465/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 Ready     1      1382/2918 MB
+hv201    10.20.2.101    52:54:00:21:02:01 Ready     1      1382/2918 MB
+GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
+ctr-r5202217-1 r5202217     hv101    alpine     10.100.20.10     1024   running
+ctr-r5202217-2 r5202217     hv201    alpine     10.100.20.11     1024   running
+POLICY spread
+MODE active
+BUILTIN hub
+PLUGIN /etc/lab/scheduler.d/spread.sh
+CHOICE hub
+RANK hub 70.0 mem=61 cpu=50 steal=85 psi=90 spread=66
+RANK hv101 60.6 mem=38 cpu=50 steal=85 psi=90 spread=40
+RANK hv201 60.6 mem=38 cpu=50 steal=85 psi=90 spread=40
+PLACE hub plugin

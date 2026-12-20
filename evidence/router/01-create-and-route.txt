@@ -1,25 +1,25 @@
 ### create demo: traefik/whoami, 2 replicas, campus port 47100
-11:41:58 replicas: adding demo-1, demo-2
-11:43:05 router demo-router: creating (2 replica(s) behind it)
-11:43:18 router demo-router on ctr-tenant-a-1, campus URL http://10.125.129.177:47100/
-URL http://10.125.129.177:47100/
+22:33:07 replicas: adding demo-1, demo-2
+22:34:12 router demo-router: creating (2 replica(s) behind it)
+22:34:29 router demo-router on ctr-r5202217-1, campus URL http://192.168.1.7:47100/
+URL http://192.168.1.7:47100/
 app      demo
-url      http://10.125.129.177:47100/
-router   demo-router      ctr-tenant-a-1   ok  10.199.20.10:20001
-replica  demo-1           ctr-tenant-a-2   ok  10.199.20.11:20000
+url      http://192.168.1.7:47100/
+router   demo-router      ctr-r5202217-1   ok  10.100.20.10:20001
+replica  demo-1           ctr-r5202217-2   ok  10.100.20.11:20000
 placement demo-1          group=paas-demo policy=spread mode=active by=plugin
-replica  demo-2           ctr-tenant-a-1   ok  10.199.20.10:20000
+replica  demo-2           ctr-r5202217-1   ok  10.100.20.10:20000
 placement demo-2          group=paas-demo policy=spread mode=active by=plugin
-spread   2 replica(s) on 2 host(s): ctr-tenant-a-2 1, ctr-tenant-a-1 1
+spread   2 replica(s) on 2 host(s): ctr-r5202217-2 1, ctr-r5202217-1 1
 
-### 11:43:20 6 requests through the router: which replica answered
-X-Upstream: 10.199.20.11:20000
-X-Upstream: 10.199.20.10:20000
-X-Upstream: 10.199.20.11:20000
-X-Upstream: 10.199.20.10:20000
-X-Upstream: 10.199.20.11:20000
-X-Upstream: 10.199.20.10:20000
+### 22:34:31 6 requests through the router: which replica answered
+X-Upstream: 10.100.20.11:20000
+X-Upstream: 10.100.20.10:20000
+X-Upstream: 10.100.20.11:20000
+X-Upstream: 10.100.20.10:20000
+X-Upstream: 10.100.20.11:20000
+X-Upstream: 10.100.20.10:20000
 
-### 11:43:20 the control path needs the key
+### 22:34:31 the control path needs the key
 status without key: HTTP 403
 PUT without key:    HTTP 403

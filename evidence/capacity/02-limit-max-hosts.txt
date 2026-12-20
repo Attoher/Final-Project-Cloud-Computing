@@ -1,15 +1,15 @@
 ### both hosts are in use
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     168/1024MB   big
 nothing to delete (keep 0 empty per tenant)
 
-### 13:59:18 container extra (600 MB): no host has room and the tenant already has --max-hosts (2) hosts
+### 22:22:34 container extra (600 MB): no host has room and the tenant already has --max-hosts (2) hosts
   job ended: failed
   error: no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host
 
-### 13:59:23 its record (the error)
-{"tenant": "tenant-a", "name": "extra", "host": null, "image": "nginx:alpine", "command": [], "cpus": 0.5, "mem_mb": 600, "env": {}, "ports": [], "expose": "internal", "address": null, "floating_ip": null, "status": "error", "error": "no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host", "created": "2026-12-18T06:59:18Z"}
+### 22:22:39 its record (the error)
+{"tenant": "r5202217", "name": "extra", "host": null, "image": "nginx:alpine", "command": [], "cpus": 0.5, "mem_mb": 600, "env": {}, "ports": [], "expose": "internal", "address": null, "floating_ip": null, "status": "error", "error": "no container host has 600 MB free, and the tenant has the most hosts allowed (2): delete a container, or an empty or broken host", "created": "2026-12-20T15:22:34Z", "placement": {}}
 
-### 13:59:23 remove the record
+### 22:22:39 remove the record
   job ended: finished

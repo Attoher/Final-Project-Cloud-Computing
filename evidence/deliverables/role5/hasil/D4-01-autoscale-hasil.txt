@@ -1,0 +1,26 @@
+=== load: ok / errors per offered rate
+offered 10.0/s: ok 300, errors 0 (0.0%)
+offered 15.0/s: ok 900, errors 0 (0.0%)
+offered 70.0/s: ok 8400, errors 0 (0.0%)
+offered 150.0/s: ok 22500, errors 0 (0.0%)
+
+=== scaling actions
+22:54:38 70.0 req/s > 1 x 20.0: scale up to 4
+22:55:39 85.5 req/s > 4 x 20.0: scale up to 5
+22:55:49 150.1 req/s > 5 x 20.0: scale up to 8
+22:58:09 70.0 req/s for 2 rounds: scale down to 7
+22:58:29 70.0 req/s for 2 rounds: scale down to 6
+22:58:49 70.0 req/s for 2 rounds: scale down to 5
+22:59:09 10.0 req/s for 2 rounds: scale down to 4
+22:59:29 8.1 req/s for 2 rounds: scale down to 3
+22:59:49 0.0 req/s for 2 rounds: scale down to 2
+23:00:09 0.0 req/s for 2 rounds: scale down to 1
+23:00:13 container host ctr-r5202217-2 is empty: deleting it
+
+=== final
+app      demo
+url      http://192.168.1.7:47100/
+router   demo-router      ctr-r5202217-1   ok  10.100.20.10:20001
+replica  demo-1           ctr-r5202217-1   ok  10.100.20.10:20000
+placement demo-1          group=paas-demo policy=spread mode=active by=plugin
+spread   1 replica(s) on 1 host(s): ctr-r5202217-1 1

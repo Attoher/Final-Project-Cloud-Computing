@@ -23,4 +23,4 @@ $P delete "$APP" >/dev/null 2>&1
   echo "status without key: HTTP $(curl -s -o /dev/null -w '%{http_code}' "http://$RA/__router/status")"
   echo "PUT without key:    HTTP $(curl -s -o /dev/null -w '%{http_code}' -X PUT --data x "http://$RA/__router/upstreams.conf")"
 } 2>&1 | tee "$OUT"
-check '^replica .* ok ' '^X-Upstream' 'status without key: HTTP 403' 'PUT without key: +HTTP 403'
+check '^spread +2 replica\(s\) on 2 host' '^replica .* ok ' '^X-Upstream' 'status without key: HTTP 403' 'PUT without key: +HTTP 403'

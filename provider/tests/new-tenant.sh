@@ -10,7 +10,7 @@
 # The name is r5 + day, hour and minute (r5201612): 8 characters, because the containers add-on cuts
 # longer tenant names in its host names. User = tenant name, password = the name twice (practice only).
 set -u
-GROUP=demo
+GROUP=deliverables
 . "$(dirname "$0")/common.sh"
 MODE=${1:-}
 case $MODE in ''|--check|--delete) ;; *) die "unknown option $MODE (--check, --delete)" ;; esac
@@ -117,8 +117,9 @@ cat <<EOT
 
 OK: tenant $TENANT is ready and empty (portal login: $VDC_USER / $VDC_PASS, campus port $PORT)
 Now run the tests one by one; each must end with OK:
+  sudo provider/tests/placement/04-active-after.sh
   sudo provider/tests/capacity/01-scale-up-second-host.sh
-  sudo provider/tests/capacity/02-limit-max-hosts.sh        then screenshot s02
+  sudo provider/tests/capacity/02-limit-max-hosts.sh        then screenshot D2-03
   sudo provider/tests/capacity/03-scale-down.sh
   sudo paas/router/tests/01-create-and-route.sh
   sudo paas/router/tests/02-rate-and-scale.sh

@@ -1,37 +1,37 @@
 ### hosts before
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
 nothing to delete (keep 0 empty per tenant)
 
-### 13:57:50 container big (600 MB) does not fit on the first host: the add-on makes a second one
+### 22:20:37 container big (600 MB) does not fit on the first host: the add-on makes a second one
   job ended: finished
 
-real	1m10.357s
-user	0m0.261s
-sys	0m0.139s
+real	1m15.333s
+user	0m0.269s
+sys	0m0.125s
 
-### 13:59:00 hosts after
+### 22:21:52 hosts after
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     168/1024MB   big
 nothing to delete (keep 0 empty per tenant)
 
-### 13:59:00 where the hub put it (scheduler spread, active)
+### 22:21:52 where the hub put it (scheduler spread, active)
 GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
-ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running
-ctr-tenant-a-2 tenant-a     hv101    alpine     10.199.20.11     1024   running
-2026-12-18 06:40:54 sched-shadow tenant=tenant-a mem=192 policy=spread mode=shadow place=hub by=builtin plugin=hub builtin=hub
-2026-12-18 06:41:02 sched-active tenant=tenant-a mem=192 policy=spread mode=active place=hub by=plugin plugin=hub builtin=hub
-2026-12-18 06:41:42 ctr-tenant-a-1 tenant=tenant-a mem=1024 policy=spread mode=active place=hub by=plugin plugin=hub builtin=hub
-2026-12-18 06:43:18 ctr-tenant-a-2 tenant=tenant-a mem=1024 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
-2026-12-18 06:57:50 ctr-tenant-a-2 tenant=tenant-a mem=1024 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
-GUEST ctr-tenant-a-2 tenant=tenant-a mem=1024 time=2026-12-18 06:57:50
+ctr-r5202217-1 r5202217     hv101    alpine     10.100.20.10     1024   running
+ctr-r5202217-2 r5202217     hv201    alpine     10.100.20.11     1024   running
+2026-12-20 05:11:18 ctr-tenant-a-2 tenant=tenant-a mem=1024 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
+2026-12-20 05:25:12 ctr-tenant-a-2 tenant=tenant-a mem=1024 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
+2026-12-20 15:18:15 sched-active tenant=r5202217 mem=192 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
+2026-12-20 15:19:30 ctr-r5202217-1 tenant=r5202217 mem=1024 policy=spread mode=active place=hv101 by=plugin plugin=hv101 builtin=hv101
+2026-12-20 15:20:37 ctr-r5202217-2 tenant=r5202217 mem=1024 policy=spread mode=active place=hv201 by=plugin plugin=hv201 builtin=hv201
+GUEST ctr-r5202217-2 tenant=r5202217 mem=1024 time=2026-12-20 15:20:37
 POLICY spread
 MODE active
-BUILTIN hv101
+BUILTIN hv201
 PLUGIN /etc/lab/scheduler.d/spread.sh
-CHOICE hv101
-RANK hv101 58.4 mem=22 cpu=50 steal=85 psi=90 spread=66
-RANK hv102 58.4 mem=22 cpu=50 steal=85 psi=90 spread=66
-SKIP hub kit: booked_ram_441<1024
-PLACE hv101 plugin
+CHOICE hv201
+RANK hv201 69.2 mem=47 cpu=50 steal=85 psi=90 spread=100
+RANK hub 58.4 mem=22 cpu=50 steal=85 psi=90 spread=66
+RANK hv101 52.7 mem=12 cpu=50 steal=85 psi=90 spread=40
+PLACE hv201 plugin

@@ -1,43 +1,43 @@
 ### 0. dry run: both hosts run something
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     168/1024MB   big
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     168/1024MB   big
 nothing to delete (keep 0 empty per tenant)
 
-### 13:59:25 1. delete big, the only container on ctr-tenant-a-2
+### 22:29:36 1. delete big, the only container on ctr-r5202217-2
   job ended: finished
 
-### 13:59:30 2. dry run: finds the empty host
+### 22:29:42 2. dry run: finds the empty host
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
-empty, to delete: ctr-tenant-a-2
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     768/1024MB   -
+empty, to delete: ctr-r5202217-2
 dry run: add --apply to delete
 
-### 13:59:30 3. the add-on refuses to delete a host that still runs a container
-{"detail": "ctr-tenant-a-1 still runs web"}
+### 22:29:42 3. the add-on refuses to delete a host that still runs a container
+{"detail": "ctr-r5202217-1 still runs web"}
 
-### 13:59:30 4. --keep 1: nothing is deleted
+### 22:29:42 4. --keep 1: nothing is deleted
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     768/1024MB   -
 nothing to delete (keep 1 empty per tenant)
 
-### 13:59:30 5. --apply
+### 22:29:42 5. --apply
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
-  ctr-tenant-a-2   tenant-a     ready     768/1024MB   -
-empty, to delete: ctr-tenant-a-2
-  ctr-tenant-a-2  deleting (/addon/containers/jobs/host-delete-1d3deb306aa9)
-  ctr-tenant-a-2  finished
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
+  ctr-r5202217-2   r5202217     ready     768/1024MB   -
+empty, to delete: ctr-r5202217-2
+  ctr-r5202217-2  deleting (/addon/containers/jobs/host-delete-71fd85077c60)
+  ctr-r5202217-2  finished
 
-### 13:59:35 6. after
+### 22:29:47 6. after
 container hosts:
-  ctr-tenant-a-1   tenant-a     ready     512/1024MB   web
+  ctr-r5202217-1   r5202217     ready     512/1024MB   web
 nothing to delete (keep 0 empty per tenant)
 GUEST          TENANT       NODE     IMAGE      ADDRESS          RAM    STATE
-ctr-tenant-a-1 tenant-a     hub      alpine     10.199.20.10     1024   running
+ctr-r5202217-1 r5202217     hv101    alpine     10.100.20.10     1024   running
 NAME     IP             MAC               STATUS    GUESTS RAM FREE/TOTAL
-hub      10.20.0.2      52:54:00:20:00:02 Ready     1      441/1977 MB
-hv101    10.20.1.101    52:54:00:21:01:01 Ready     0      1465/1977 MB
-hv102    10.20.1.102    52:54:00:21:01:02 Ready     0      1465/1977 MB
+hub      10.20.0.2      52:54:00:20:00:02 Ready     0      1465/1977 MB
+hv101    10.20.1.101    52:54:00:21:01:01 Ready     1      1382/2918 MB
+hv201    10.20.2.101    52:54:00:21:02:01 Ready     0      2406/2918 MB
