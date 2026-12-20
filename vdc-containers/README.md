@@ -94,7 +94,8 @@ Provider and auditor calls take `?tenant=` to narrow the lists.
   "cpus": 0.5,
   "mem_mb": 256,
   "ports": [80, {"port": 5353, "protocol": "udp"}],
-  "expose": "ports"
+  "expose": "ports",
+  "placement": {"group": "paas-demo"}
 }
 ```
 
@@ -131,6 +132,15 @@ gone, so the next container starts at once; delete an empty host with
 A host is a normal VM of the tenant, so the tenant's own SSH keys work on it too, and
 `docker ps` there shows the containers (labelled `vdc.managed=1`). What separates tenants is the
 VM, not Docker: each tenant's containers run only on its own hosts.
+
+For strict replica spread, set `placement.group` on each related container. The add-on assigns
+each group member to a different container-host VM and creates any required hosts with the same
+Cloud VM placement group. It first requires the tenant placement preview to report active
+`spread` placement by the plugin, then checks the VM job result; if either check fails, creation
+fails rather than silently placing replicas together. The group is returned on container and host
+records, including the scheduler result on hosts. Group names must fit the Cloud API's 32-character
+limit. This proves distinct host VMs and active scheduler placement, but the tenant API does not
+expose physical laptop identity.
 
 ### Adding and removing container hosts
 

@@ -1,4 +1,6 @@
-name: paas-app
+# Generic PaaS application example only.
+# CloudNotes SaaS deployments must use saas-cicd.yml; this workflow is not the canonical SaaS pipeline.
+name: Generic PaaS app example
 
 on:
   pull_request:

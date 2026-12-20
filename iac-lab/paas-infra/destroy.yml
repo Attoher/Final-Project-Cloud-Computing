@@ -1,4 +1,4 @@
-- name: Remove PaaS bootstrap resources from the dedicated tenant
+- name: Remove the routed PaaS app from the dedicated tenant
   hosts: localhost
   connection: local
   gather_facts: false
@@ -8,7 +8,7 @@
     paas_prefix: "{{ lookup('env', 'VDC_PREFIX') }}"
     paas_name: "{{ lookup('env', 'PAAS_BOOTSTRAP_NAME') | default(paas_prefix ~ 'paas-smoke', true) }}"
   tasks:
-    - name: Require explicit approval and PaaS API settings
+    - name: Require explicit approval and tenant API settings
       ansible.builtin.assert:
         that:
           - lookup('env', 'PAAS_DESTROY_APPROVED') == 'yes'
@@ -19,7 +19,33 @@
         fail_msg: "Set PAAS_DESTROY_APPROVED=yes and configure tenant API credentials"
       no_log: true
 
-    - name: Login and obtain a fresh tenant token
+    - name: Report the routed app removal in check mode
+      ansible.builtin.debug:
+        msg: "Would remove {{ paas_name }}, its router, and its campus URL"
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Delete routed app replicas, router and campus URL through the tenant CLI
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../paas/paas.py"
+          - delete
+          - "{{ paas_name }}"
+          - --yes
+          - --non-interactive
+      environment:
+        VDC_API_URL: "{{ cloud_api }}"
+        VDC_CAAS_URL: "{{ caas_api }}"
+        VDC_USER: "{{ lookup('env', 'VDC_USER') }}"
+        VDC_PASS: "{{ lookup('env', 'VDC_PASS') }}"
+        PAAS_NON_INTERACTIVE: "1"
+      register: delete_app
+      changed_when: true
+      when: not ansible_check_mode
+      no_log: true
+
+    - name: Login for host cleanup
       ansible.builtin.uri:
         url: "{{ cloud_api }}/auth/token"
         method: POST
@@ -32,60 +58,9 @@
       changed_when: false
       no_log: true
       check_mode: false
+      when: not ansible_check_mode
 
-    - name: Read current tenant containers
-      ansible.builtin.uri:
-        url: "{{ caas_api }}/addon/containers"
-        headers:
-          Authorization: "Bearer {{ login.json.access_token }}"
-        status_code: 200
-      register: containers
-      changed_when: false
-      no_log: true
-      check_mode: false
-
-    - name: Find the managed bootstrap container
-      ansible.builtin.set_fact:
-        paas_existing: >-
-          {{ (containers.json | selectattr('name', 'equalto', paas_name) | list | first)
-             | default({}) }}
-      no_log: true
-
-    - name: Ensure the target container is not in the middle of a job
-      ansible.builtin.assert:
-        that:
-          - paas_existing.status not in ['creating', 'deleting']
-        fail_msg: "Wait for the current CaaS job before destroying {{ paas_name }}"
-      when: paas_existing | length > 0
-      no_log: true
-
-    - name: Delete the bootstrap container
-      ansible.builtin.uri:
-        url: "{{ caas_api }}/addon/containers/{{ paas_name }}"
-        method: DELETE
-        headers:
-          Authorization: "Bearer {{ login.json.access_token }}"
-        status_code: 202
-      register: delete_container
-      changed_when: true
-      when: paas_existing | length > 0
-      no_log: true
-
-    - name: Wait for bootstrap container deletion
-      ansible.builtin.uri:
-        url: "{{ caas_api }}{{ delete_container.json.status_url }}"
-        headers:
-          Authorization: "Bearer {{ login.json.access_token }}"
-        status_code: 200
-      register: delete_job
-      until: delete_job.json.state in ['finished', 'failed', 'unknown']
-      retries: 120
-      delay: 5
-      failed_when: delete_job.json.state != 'finished'
-      when: paas_existing | length > 0
-      no_log: true
-
-    - name: Read current tenant container hosts
+    - name: Read tenant container hosts after app deletion
       ansible.builtin.uri:
         url: "{{ caas_api }}/addon/containers/hosts"
         headers:
@@ -95,6 +70,7 @@
       changed_when: false
       no_log: true
       check_mode: false
+      when: not ansible_check_mode
 
     - name: Delete empty hosts in the dedicated PaaS tenant
       ansible.builtin.uri:
@@ -114,6 +90,7 @@
       register: delete_hosts
       changed_when: true
       no_log: true
+      when: not ansible_check_mode
 
     - name: Wait for empty host deletion jobs
       ansible.builtin.uri:
@@ -130,3 +107,4 @@
       delay: 5
       failed_when: host_jobs.json.state != 'finished'
       no_log: true
+      when: not ansible_check_mode

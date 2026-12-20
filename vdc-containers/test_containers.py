@@ -7,6 +7,7 @@ vdc-host on pretend container hosts. Standard library only:
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -116,6 +117,7 @@ class Kit:
     def reset(self):
         self.vms, self.keys, self.ports, self.ips, self.fips, self.jobs, self.calls = {}, {}, {}, {}, {}, {}, []
         self.next_ip = {"tenant-a": 10, "tenant-b": 10}
+        self.placement_mode = "active"
 
 
 KIT = Kit()
@@ -149,6 +151,13 @@ class KitHandler(BaseHTTPRequestHandler):
             return self.ans(200, dict(name=t, subnet="10.199.20.0/24" if t == "tenant-a" else "10.198.20.0/24"))
         if p == "/tenant/flavors":
             return self.ans(200, KIT.flavors)
+        if p == "/tenant/placement/preview" and m == "POST":
+            return self.ans(200, {
+                "fits": True,
+                "by": "plugin",
+                "policy": "spread",
+                "mode": KIT.placement_mode,
+            })
         if p == "/tenant/keys":
             if m == "POST":
                 KIT.keys.setdefault(t, []).append(dict(id="k1", fingerprint="SHA256:x", type="ssh-ed25519",
@@ -161,14 +170,20 @@ class KitHandler(BaseHTTPRequestHandler):
             net = "10.199.20." if t == "tenant-a" else "10.198.20."
             ip = net + str(KIT.next_ip[t])
             KIT.next_ip[t] += 1
-            KIT.vms[b["name"]] = dict(name=b["name"], tenant=t, ip=ip, flavor=b["flavor"], image=b["image"], status="active")
+            KIT.vms[b["name"]] = dict(name=b["name"], tenant=t, ip=ip, flavor=b["flavor"],
+                                      image=b["image"], status="active", placement=b.get("placement"))
             with open(os.path.join(HOSTS, ip + ".json"), "w") as f:
                 json.dump({}, f)
             jid = f"vm-create-{len(KIT.jobs)}"
-            KIT.jobs[jid] = "finished"
+            KIT.jobs[jid] = {
+                "state": "finished",
+                "result": {"placement": {"policy": "spread", "mode": "active", "by": "plugin"}}
+                if b.get("placement") else {},
+            }
             return self.ans(202, {"job": jid, "status_url": f"/tenant/jobs/{jid}"})
         if p.startswith("/tenant/jobs/"):
-            return self.ans(200, dict(id=p.split("/")[-1], state=KIT.jobs.get(p.split("/")[-1], "unknown")))
+            job = KIT.jobs.get(p.split("/")[-1], {"state": "unknown"})
+            return self.ans(200, dict(id=p.split("/")[-1], **job))
         if p.startswith("/tenant/vms/") or p.startswith("/provider/vms/"):
             v = KIT.vms.get(p.split("/")[-1])
             if not v or (t and v["tenant"] != t):
@@ -176,7 +191,7 @@ class KitHandler(BaseHTTPRequestHandler):
             if m == "DELETE":
                 del KIT.vms[v["name"]]
                 jid = f"vm-delete-{len(KIT.jobs)}"
-                KIT.jobs[jid] = "finished"
+                KIT.jobs[jid] = {"state": "finished", "result": {}}
                 return self.ans(202, {"job": jid})
             return self.ans(200, v)
         if p == "/tenant/access":
@@ -262,6 +277,21 @@ class ContainerService(unittest.TestCase):
         self.fail("job did not end")
 
     # -------------------------------------------------------------------------------------
+    def test_00_placement_schema_migration_adds_optional_group_columns(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            CREATE TABLE hosts (name TEXT PRIMARY KEY);
+            CREATE TABLE containers (tenant TEXT, name TEXT, PRIMARY KEY (tenant, name));
+        """)
+        vc.ensure_placement_columns(connection)
+        for table in ("hosts", "containers"):
+            columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+            self.assertIn("placement_group", columns)
+        host_columns = {row["name"] for row in connection.execute("PRAGMA table_info(hosts)")}
+        self.assertIn("placement_result", host_columns)
+        connection.close()
+
     def test_01_first_container_makes_a_host(self):
         j = self.wait(self.call("POST", "", {"name": "web", "image": "nginx:alpine", "mem_mb": 256, "cpus": 0.5,
                                              "ports": [80], "env": {"GREETING": "hi there"}}))
@@ -278,6 +308,53 @@ class ContainerService(unittest.TestCase):
         code, c = self.call("GET", "/web")
         self.assertEqual((code, c["status"], c["host"], c["address"]), (200, "running", "ctr-tenant-a-1", vm["ip"]))
         self.assertEqual(c["ports"], [{"port": 80, "protocol": "tcp", "host_port": 20000}])
+
+    def test_placement_group_spreads_replicas_and_host_vms(self):
+        KIT.placement_mode = "active"
+        for name in ("web-1", "web-2"):
+            self.wait(self.call("POST", "", {
+                "name": name,
+                "image": "nginx:alpine",
+                "mem_mb": 64,
+                "ports": [80],
+                "placement": {"group": "paas-web"},
+            }))
+
+        _, first = self.call("GET", "/web-1")
+        _, second = self.call("GET", "/web-2")
+        self.assertNotEqual(first["host"], second["host"])
+        self.assertEqual(first["placement"], {"group": "paas-web"})
+        self.assertEqual(second["placement"], {"group": "paas-web"})
+        self.assertEqual(KIT.vms[first["host"]]["placement"], {"group": "paas-web"})
+        self.assertEqual(KIT.vms[second["host"]]["placement"], {"group": "paas-web"})
+        _, hosts = self.call("GET", "/hosts")
+        self.assertTrue(all(
+            host["placement"]["group"] == "paas-web"
+            and host["placement"]["scheduler"] == {"policy": "spread", "mode": "active", "by": "plugin"}
+            for host in hosts
+        ))
+
+        failed = self.call("POST", "", {
+            "name": "web-3",
+            "image": "nginx:alpine",
+            "mem_mb": 64,
+            "placement": {"group": "paas-web"},
+        })
+        job = self.wait(failed, ok=False)
+        self.assertIn("strict placement group paas-web", job["error"])
+
+    def test_placement_group_requires_active_spread_scheduler(self):
+        existing_vms = set(KIT.vms)
+        KIT.placement_mode = "shadow"
+        failed = self.call("POST", "", {
+            "name": "web-spread",
+            "image": "nginx:alpine",
+            "placement": {"group": "paas-web"},
+        })
+        job = self.wait(failed, ok=False)
+        self.assertIn("active spread policy", job["error"])
+        self.assertEqual(set(KIT.vms), existing_vms)
+        KIT.placement_mode = "active"
 
     def test_02_the_next_one_shares_the_host(self):
         self.wait(self.call("POST", "", {"name": "worker", "image": "alpine:3.20", "command": ["sleep", "infinity"],
@@ -344,6 +421,9 @@ class ContainerService(unittest.TestCase):
                            (dict(name="x1", image="nginx", env={"A-B": "1"}), "env"),
                            (dict(name="x1", image="nginx", ports=[70000]), "ports"),
                            (dict(name="x1", image="nginx", expose="ports"), "needs ports"),
+                           (dict(name="x1", image="nginx", placement={"group": "BAD"}), "placement.group"),
+                           (dict(name="x1", image="nginx", placement={"group": "valid", "other": True}), "placement"),
+                           (dict(name="x1", image="nginx", placement=[]), "placement"),
                            (dict(name="x1", image="nginx", mem_mb=10), "mem_mb"),
                            (dict(name="web", image="nginx"), "exists")):
             code, a = self.call("POST", "", body)

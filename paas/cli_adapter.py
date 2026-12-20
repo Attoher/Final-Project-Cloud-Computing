@@ -18,6 +18,7 @@ class DeployResult:
     app: str
     image: str
     status: str
+    url: str
 
 
 class RahmanCliAdapter:
@@ -36,16 +37,28 @@ class RahmanCliAdapter:
             raise CliCommandError(f"PaaS CLI exited with status {result.returncode}.")
         return result
 
-    def deploy(self, app, image, allow_new_hosts=False, allow_downtime=False):
+    def deploy(self, app, image, allow_new_hosts=False, port=80, replicas=2, campus_port=None,
+               mem=None, cpus=None, env=None):
         if not app or not image:
             raise ValueError("Both app and image are required for deployment.")
-        arguments = ["deploy", app, image]
+        arguments = ["deploy", app, image, "--port", str(port), "--replicas", str(replicas)]
+        if campus_port is not None:
+            arguments.extend(["--campus-port", str(campus_port)])
+        if mem is not None:
+            arguments.extend(["--mem", str(mem)])
+        if cpus is not None:
+            arguments.extend(["--cpus", str(cpus)])
+        for item in env or []:
+            arguments.extend(["--env", item])
         if allow_new_hosts:
             arguments.append("--allow-new-hosts")
-        if allow_downtime:
-            arguments.append("--allow-downtime")
-        self._run(*arguments)
-        return DeployResult(app=app, image=image, status="succeeded")
+        result = self._run(*arguments, capture_output=True)
+        if result.stdout:
+            print(result.stdout, end="")
+        match = re.search(r"^URL (https?://\S+)$", result.stdout or "", re.MULTILINE)
+        if not match:
+            raise CliCommandError("PaaS CLI succeeded without reporting the routed campus URL.")
+        return DeployResult(app=app, image=image, status="succeeded", url=match.group(1))
 
     def scale(self, app, replicas):
         self._run("scale", app, "--replicas", str(replicas))
@@ -73,10 +86,7 @@ class RahmanCliAdapter:
         return rows
 
     def status(self, app):
-        return [row for row in self.list()
-                if isinstance(row.get("name"), str)
-                and (row["name"] == app
-                     or re.fullmatch(re.escape(app) + r"-r[0-9]+", row["name"]))]
+        return next((row for row in self.list() if row.get("app") == app), None)
 
     def rollback(self, app, image):
         return self.deploy(app, image)
@@ -88,20 +98,30 @@ def main(argv=None):
     deploy_parser = subparsers.add_parser("deploy")
     deploy_parser.add_argument("--app", required=True)
     deploy_parser.add_argument("--image", required=True)
+    deploy_parser.add_argument("--port", type=int, default=80)
+    deploy_parser.add_argument("--replicas", type=int, default=2)
+    deploy_parser.add_argument("--campus-port", type=int)
+    deploy_parser.add_argument("--mem", type=int)
+    deploy_parser.add_argument("--cpus", type=float)
+    deploy_parser.add_argument("--env", action="append", metavar="KEY=VALUE")
     deploy_parser.add_argument("--allow-new-hosts", action="store_true")
-    deploy_parser.add_argument("--allow-downtime", action="store_true")
     args = parser.parse_args(argv)
 
     try:
         result = RahmanCliAdapter().deploy(
             args.app, args.image,
             allow_new_hosts=args.allow_new_hosts,
-            allow_downtime=args.allow_downtime,
+            port=args.port,
+            replicas=args.replicas,
+            campus_port=args.campus_port,
+            mem=args.mem,
+            cpus=args.cpus,
+            env=args.env,
         )
     except (CliCommandError, ValueError) as exc:
         print(f"PaaS deployment failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Deployment succeeded for {result.app} ({result.image}).")
+    print(f"Deployment succeeded for {result.app} ({result.image}) at {result.url}")
     return 0
 
 

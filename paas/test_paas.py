@@ -75,6 +75,42 @@ class ParserTest(unittest.TestCase):
         args = paas.make_parser().parse_args(["scale", "demo", "--replicas", "3"])
         self.assertEqual(args.replicas, 3)
 
+    def test_deploy_ensures_router_and_fixed_campus_url(self):
+        args = paas.make_parser().parse_args([
+            "deploy", "demo", "nginx:alpine", "--port", "8080", "--replicas", "3",
+            "--mem", "128", "--cpus", "0.5", "--campus-port", "47100",
+            "--allow-new-hosts", "--env", "MODE=demo",
+        ])
+        self.assertEqual(
+            paas.routed_command(args),
+            [
+                "ensure", "demo", "nginx:alpine", "--port", "8080", "--replicas", "3",
+                "--mem", "128", "--cpus", "0.5", "--campus-port", "47100",
+                "--env", "MODE=demo", "--allow-new-hosts",
+            ],
+        )
+
+    @patch("subprocess.run")
+    def test_routed_cli_uses_split_tenant_api_endpoints(self, run):
+        run.return_value.returncode = 0
+        args = paas.make_parser().parse_args([
+            "ensure", "demo", "nginx:alpine", "--non-interactive",
+        ])
+        with patch.dict(os.environ, {
+            "VDC_API_URL": "https://cloud.example",
+            "VDC_CAAS_URL": "https://caas.example",
+            "VDC_USER": "tenant",
+            "VDC_PASS": "secret",
+        }, clear=True):
+            self.assertEqual(paas.run_routed_command(args), 0)
+
+        command = run.call_args.args[0]
+        environment = run.call_args.kwargs["env"]
+        self.assertIn(os.path.join(os.path.dirname(__file__), "router", "paasrouter.py"), command)
+        self.assertEqual(environment["VDC_API_URL"], "https://cloud.example")
+        self.assertEqual(environment["VDC_CAAS_URL"], "https://caas.example")
+        self.assertEqual(environment["PAAS_NON_INTERACTIVE"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()
