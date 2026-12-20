@@ -9,6 +9,8 @@ GROUP=router
 need_cluster
 : "${PORT:=47100}"
 need_hosts
+drop_base
+need_room 2
 $P delete "$APP" >/dev/null 2>&1
 
 { echo "### create $APP: traefik/whoami, 2 replicas, campus port $PORT"

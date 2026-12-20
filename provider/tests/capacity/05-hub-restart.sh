@@ -7,7 +7,7 @@ set -u
 GROUP=capacity
 . "$(dirname "$0")/../common.sh"
 need_cluster
-HOST=${1:-ctr-tenant-a-1}
+HOST=${1:-ctr-$TENANT-1}
 vm_state() { $K hubctl vms | tr -d '\r' | awk -v v="$HOST" '$1==v {sub(/.* [0-9]+ +/, ""); print}'; }
 s=$(vm_state)
 [ "$s" = "shut off" ] || die "$HOST is '${s:-not there}', not 'shut off': reboot, sudo ./vdc.sh start, then this test first"

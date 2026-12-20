@@ -16,7 +16,16 @@ SD=provider/capacity/scale-down.sh
 OR=provider/capacity/orphans.sh
 P=paas/router/paasrouter.py
 API=http://127.0.0.1:36100
+# the tenant the tests run in: the one new-tenant.sh made last, else tenant-a; another one: sudo TENANT=x <script>
+CURRENT=provider/state/test-tenant     # NAME CAMPUS-PORT, written by new-tenant.sh
+if [ -z "${TENANT:-}" ] && [ -s $CURRENT ]; then
+  read -r TENANT SAVED_PORT <$CURRENT
+  PORT=${PORT:-$SAVED_PORT}
+fi
+TENANT=${TENANT:-tenant-a}
+OWN_TENANT=0; [[ $TENANT =~ ^r5[0-9]{6}$ ]] && OWN_TENANT=1      # made by new-tenant.sh: only tests live there
 LOGIN=provider/state/tenant-login      # tenant user and password, root only, not in git (state/)
+[ "$TENANT" = tenant-a ] || LOGIN=$LOGIN-$TENANT
 APP=${APP:-demo}
 mkdir -p "$D"
 . provider/capacity/vdcapi.sh
@@ -49,11 +58,11 @@ ask_pass() {   # sets VDC_PASS; typed twice, and no spaces, so a pasted command 
     echo "  the two differ: try again"
   done
 }
-need_cluster() {   # the cluster answers, tenant-a exists, VDC_USER / VDC_PASS / TOKEN are set
+need_cluster() {   # the cluster answers, $TENANT exists, VDC_USER / VDC_PASS / TOKEN are set
   curl -fs -o /dev/null -m 10 http://127.0.0.1:8080/ && curl -fs -o /dev/null -m 10 $API/docs ||
     die "the portal or the cloud API does not answer: sudo ./vdc.sh start"
   if [ -z "${VDC_PASS:-}" ] && [ -s $LOGIN ]; then { read -r VDC_USER; read -r VDC_PASS; } <$LOGIN; fi
-  VDC_USER=${VDC_USER:-alice}
+  if [ "$TENANT" = tenant-a ]; then VDC_USER=${VDC_USER:-alice}; else VDC_USER=${VDC_USER:-$TENANT}; fi
   if [ -z "${VDC_PASS:-}" ]; then
     ask_pass
   fi
@@ -62,21 +71,30 @@ need_cluster() {   # the cluster answers, tenant-a exists, VDC_USER / VDC_PASS /
   if [ -z "$(printf '%s' "$VDC_PASS" | try_login "$VDC_USER")" ]; then make_tenant; fi
   mkdir -p provider/state; ( umask 077; printf '%s\n%s\n' "$VDC_USER" "$VDC_PASS" >$LOGIN )
   vdc_login
+  local mine; mine=$(vdc GET /tenant/me | field name)
+  [ "$mine" = "$TENANT" ] || { rm -f $LOGIN; die "user $VDC_USER is of tenant '$mine', not $TENANT: set TENANT or VDC_USER"; }
   provider/fix-tunnel-offload.sh || die "could not prepare the nodes"
 }
-make_tenant() {   # first run: tenant-a with VDC_USER as its admin
+make_tenant() {   # first run: $TENANT with VDC_USER as its admin
   local admin code
   admin=$(try_login admin <"$VDC_KIT/state/cloud/admin-password")
   [ -n "$admin" ] || die "the admin login failed ($VDC_KIT/state/cloud/admin-password)"
-  code=$(python3 -c 'import json, os; print(json.dumps(dict(name="tenant-a", vni=199, subnet="10.199.20.0/24",
-      admin_username=os.environ["VDC_USER"], admin_password=os.environ["VDC_PASS"])))' |
+  if $K hubctl vms | tr -d '\r' | awk -v t="$TENANT" '$2 == t {f=1} END {exit !f}' &&
+     ! curl -s -H "Authorization: Bearer $admin" $API/provider/tenants | grep -q "\"name\": *\"$TENANT\""; then
+    die "$TENANT was made with hubctl, so the portal does not know it: run sudo provider/tests/new-tenant.sh first"
+  fi
+  # tenant-a keeps its fixed network; any other tenant gets one from the pool
+  code=$(T=$TENANT python3 -c 'import json, os; e = os.environ; t = dict(name=e["T"],
+      admin_username=e["VDC_USER"], admin_password=e["VDC_PASS"])
+if e["T"] == "tenant-a": t.update(vni=199, subnet="10.199.20.0/24")
+print(json.dumps(t))' |
     curl -s -o /dev/null -w '%{http_code}' -X POST $API/provider/tenants -H "Authorization: Bearer $admin" \
       -H 'Content-Type: application/json' --data-binary @-)
   case $code in
-    201) echo "tenant-a created, with user $VDC_USER" ;;
+    201) echo "$TENANT created, with user $VDC_USER" ;;
     409) rm -f $LOGIN
-         die "tenant-a or $VDC_USER exists and this password is wrong. A new one: sudo vdc-portal/vdc-passwd.sh -k $VDC_KIT $VDC_USER" ;;
-    *)   die "creating tenant-a failed (HTTP $code)" ;;
+         die "$TENANT or $VDC_USER exists and this password is wrong. A new one: sudo vdc-portal/vdc-passwd.sh -k $VDC_KIT $VDC_USER" ;;
+    *)   die "creating $TENANT failed (HTTP $code)" ;;
   esac
 }
 node_state() { $K hubctl nodes | awk -v n="$1" '$1==n {print $4}'; }
@@ -118,12 +136,34 @@ add() {   # NAME MB: an nginx container
   job "$(vdc POST /addon/containers "{\"name\": \"$1\", \"image\": \"nginx:alpine\", \"mem_mb\": $2, \"expose\": \"internal\"}")"
 }
 del() { job "$(vdc DELETE "/addon/containers/$1")"; }
+drop_failed() {   # NAME: a container an earlier run could not create leaves its record behind
+  [ "$(vdc GET "/addon/containers/$1" | field status)" = error ] || return 0
+  echo "container $1 failed in an earlier run: deleting it"
+  del "$1" || die "could not delete $1"
+}
+drop_base() {   # web and big, the base load of the capacity tests, would keep a host in use in the router
+  local c       # tests. Only in a tenant of new-tenant.sh: elsewhere they can be someone's
+  [ "$OWN_TENANT" = 1 ] || return 0
+  for c in web big extra; do
+    if has $c; then echo "container $c is left from the capacity tests: deleting it"; del $c || die "could not delete $c"; fi
+  done
+}
+need_room() {   # N: the tenant has N container hosts, or the Ready nodes have the RAM for the rest
+  local have slots
+  have=$($K hubctl vms | tr -d '\r' | awk -v p="ctr-$TENANT-" 'index($1, p) == 1 {n++} END {print n+0}')
+  slots=$($K hubctl nodes | tr -d '\r' | awk '$4 == "Ready" {split($6, m, "/"); n += int(m[1] / 1024)} END {print n+0}')
+  [ $((have + slots)) -ge "$1" ] ||
+    die "not enough RAM: this test needs $1 container hosts of 1024 MB, $TENANT has $have and there is room for $slots more (hubctl nodes)"
+}
 need_web() {   # container web (256 MB): the base load. It gives the tenant its first container
                # host, and leaves too little room there for big (600 MB)
+  need_room 2
+  drop_failed web
   has web || { echo "container web is missing: creating it (a first container host takes a minute or two)"
                add web 256 || die "could not create web"; }
 }
 need_big() {   # container big (600 MB): fills a second container host
+  drop_failed big
   has big || { echo "container big is missing: creating it"; add big 600 || die "could not create big"; }
 }
 field() { python3 -c 'import sys, json; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$1" 2>/dev/null; }
@@ -144,7 +184,7 @@ print(" ".join(h["name"] for h in json.load(sys.stdin) if h["status"] == "error"
     job "$(vdc DELETE "/addon/containers/hosts/$n")" || die "could not delete $n"
   done
   $SD --apply
-  $OR --apply || die "an orphan could not be removed"      # else a new host of that name fails there
+  $OR --apply --tenant "$TENANT" || die "an orphan could not be removed"      # else a new host of that name fails there
 }
 
 # ---- the PaaS app
@@ -167,6 +207,7 @@ for v in json.load(sys.stdin):
 }
 need_app() {   # the app behind its router; sets RA, the router's address
   need_hosts
+  need_room 2
   RA=$(router_addr)
   if [ -z "$RA" ]; then
     echo "app $APP is missing or has no router: creating it"

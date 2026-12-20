@@ -40,7 +40,7 @@ d = json.load(sys.stdin)
 for c in d if isinstance(d, list) else d.get("containers", []):
     print("  ", c.get("name"), c.get("host"), c.get("status"), c.get("state"))'
   echo "could a new container host go somewhere? (1024 MB)"
-  $K hubctl place --mem 1024 --tenant tenant-a --explain
+  $K hubctl place --mem 1024 --tenant $TENANT --explain
   h "step 2, recover: delete what ran on the lost host, then the host (API, as the tenant)"
   del big
   job "$(vdc DELETE /addon/containers/hosts/$H)"
@@ -53,7 +53,7 @@ for c in d if isinstance(d, list) else d.get("containers", []):
   echo "$NODE Ready again"
   provider/fix-tunnel-offload.sh
   $OR
-  $OR --apply
+  $OR --apply --tenant "$TENANT"
   h "step 4, check: the same host name can be used again on that spoke"
   if ! add big 600; then
     # seen once: right after the spoke rejoined, the new host could not pull the image yet
@@ -69,4 +69,4 @@ for c in d if isinstance(d, list) else d.get("containers", []):
   $SD --apply
   $K hubctl vms
 } 2>&1 | tee "$OUT"
-check 'NotReady after' 'LOST' 'capacity recovered' 'ctr-tenant-a-2 +removed' 'clean up: back to one host'
+check 'NotReady after' 'LOST' 'capacity recovered' "ctr-$TENANT-2 +removed" 'clean up: back to one host'

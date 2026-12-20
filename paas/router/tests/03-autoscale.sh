@@ -15,6 +15,7 @@ GROUP=router
 : "${INTERVAL:=10}" "${DOWN_AFTER:=2}" "${KEEP_HOSTS:=0}" "${QUIET:=300}"
 host_count() { vdc GET /addon/containers/hosts | python3 -c 'import sys, json; print(len(json.load(sys.stdin)))'; }
 need_cluster
+drop_base
 need_app
 $P scale "$APP" "$MIN" --allow-new-hosts --yes
 $SD --apply

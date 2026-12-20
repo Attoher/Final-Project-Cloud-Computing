@@ -67,7 +67,7 @@ until [ "$(node_state "$NODE")" = Ready ]; do sleep 3; done
 echo "$NODE Ready again"
 provider/fix-tunnel-offload.sh
 $OR
-$OR --apply
+$OR --apply --tenant "$TENANT"
 h "7. back to 1 replica, empty hosts deleted"
 $P scale "$APP" 1 --yes
 $SD --apply

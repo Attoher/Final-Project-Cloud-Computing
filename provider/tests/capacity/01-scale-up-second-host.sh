@@ -16,6 +16,6 @@ no_big
   h "where the hub put it (scheduler spread, active)"
   $K hubctl vms
   $K hubctl sched log -n 5
-  $K hubctl vm placement ctr-tenant-a-2
+  $K hubctl vm placement ctr-$TENANT-2
 } 2>&1 | tee "$OUT"
-check 'job ended: finished' '^ctr-tenant-a-2 .*running' 'ctr-tenant-a-2 .*by=plugin'
+check 'job ended: finished' "^ctr-$TENANT-2 .*running" "ctr-$TENANT-2 .*by=plugin"

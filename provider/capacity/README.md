@@ -43,9 +43,17 @@ menghapus container sebelum semua host `running`.
 **Sebelum menjalankan skrip D2–D5**, satu per satu dan sesuai urutan; lanjut hanya kalau akhirnya `OK`:
 
 - Semua spoke `Ready`, dan tidak ada yang sedang latihan.
-- Skrip memakai tenant **`tenant-a`**. Jangan jalankan kalau CloudNotes atau aplikasi teman ada di tenant itu.
-- Skrip **menghapus sisa VM (orphan) di semua spoke**: lihat dulu daftarnya dengan
-  `sudo provider/capacity/orphans.sh`, dan cocokkan dengan tim.
+- Buat tenant baru dulu, **sekali saja**:
+
+  ```sh
+  sudo provider/tests/new-tenant.sh             # cek cluster, lalu buat tenant kosong dengan nama baru
+  ```
+
+  Skrip ini mengecek RAM, image, scheduler, dan portal. Kalau ada `FAIL`, tidak ada yang diubah. Kalau `OK`, semua
+  skrip D2–D5 otomatis memakai tenant itu tanpa menanyakan password. Login portalnya tampil di akhir.
+- Skrip hanya membersihkan sisa VM milik tenant itu. Sisa VM milik yang lain hanya ditampilkan
+  (`sudo provider/capacity/orphans.sh`).
+- Setelah semua selesai dan screenshot sudah diambil: `sudo provider/tests/new-tenant.sh --delete`.
 - Hasilnya menimpa file lama di `evidence/`. Versi satu laptop tetap ada di riwayat git.
 - Kalau folder kit hub bukan `vdc-cluster/` di repo ini: `sudo VDC_KIT=<folder kit> <skrip>`.
 
@@ -77,25 +85,24 @@ sudo vdc-cluster/cluster.sh hubctl nodes | tee evidence/demo/D1-nodes.txt
 ## D2: capacity and placement (5 menit)
 
 ```sh
-sudo provider/tests/placement/04-active-after.sh            # spread yang menempatkan VM
-sudo provider/tests/capacity/01-scale-up-second-host.sh     # host kedua dibuat otomatis
-sudo provider/tests/capacity/02-limit-max-hosts.sh          # host ketiga ditolak
-sudo provider/tests/capacity/03-scale-down.sh               # host kosong dihapus, yang terisi tidak
+sudo provider/tests/placement/04-active-after.sh   # spread yang menempatkan VM
+sudo provider/tests/capacity/01-scale-up-second-host.sh   # host kedua dibuat otomatis
+sudo provider/tests/capacity/02-limit-max-hosts.sh   # host ketiga ditolak
+sudo provider/tests/capacity/03-scale-down.sh   # host kosong dihapus, yang terisi tidak
 ```
 
 Ambil screenshot `s02` **sebelum** menjalankan `capacity/03`, karena skrip itu menghapus host kedua.
 
-Setelah D2 selesai, **hapus container `web`** di portal (login user `tenant-a`). Kalau `web` masih ada, jumlah host
-di grafik D4 tidak terlihat naik dan turun.
+Container `web` dari D2 dihapus otomatis oleh skrip D3 dan D4.
 
 ---
 
 ## D3: router (8 menit)
 
 ```sh
-sudo paas/router/tests/01-create-and-route.sh               # router membagi request
-sudo paas/router/tests/02-rate-and-scale.sh                 # scaling manual tanpa error
-sudo paas/router/tests/04-rolling-update.sh                 # update tanpa error, image rusak ditolak
+sudo paas/router/tests/01-create-and-route.sh   # router membagi request
+sudo paas/router/tests/02-rate-and-scale.sh   # scaling manual tanpa error
+sudo paas/router/tests/04-rolling-update.sh   # update tanpa error, image rusak ditolak
 ```
 
 ---
@@ -105,7 +112,7 @@ sudo paas/router/tests/04-rolling-update.sh                 # update tanpa error
 Layar diam sekitar 11 menit; itu normal.
 
 ```sh
-sudo paas/router/tests/03-autoscale.sh                      # grafik naik dan turun
+sudo paas/router/tests/03-autoscale.sh   # grafik naik dan turun
 ```
 
 Skrip ini mengirim beban dari laptop hub. Bukti dengan beban dari PC kampus diambil di
