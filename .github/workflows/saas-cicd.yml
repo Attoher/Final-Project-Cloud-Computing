@@ -3,81 +3,255 @@ name: CloudNotes SaaS CI/CD
 on:
   push:
     branches:
-      - feature/saas-app
-      - master
       - main
+      - master
     paths:
-      - 'saas/**'
-      - '.github/workflows/saas-cicd.yml'
+      - "saas/**"
+      - "paas/**"
+      - "iac-lab/**"
+      - ".github/workflows/saas-cicd.yml"
   pull_request:
     branches:
-      - master
       - main
+      - master
     paths:
-      - 'saas/**'
-      - '.github/workflows/saas-cicd.yml'
+      - "saas/**"
+      - "paas/**"
+      - "iac-lab/**"
+      - ".github/workflows/saas-cicd.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: cloudnotes-production
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cloudnotes-saas
+
 jobs:
   test:
-    name: Lint & Unit Tests
+    name: Lint and unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-
-      - name: Install dependencies
-        run: pip install --no-cache-dir -r saas/requirements.txt
-
-      - name: Run Ruff lint
+          python-version: "3.12"
+      - name: Install SaaS dependencies
+        run: python3 -m pip install --disable-pip-version-check -r saas/requirements.txt
+      - name: Ruff
         run: ruff check saas/app.py saas/tests
+      - name: Pytest
+        run: pytest -q saas/tests
 
-      - name: Run Pytest
-        run: pytest -v saas/tests
-        
   build-and-push:
-    name: Build, Smoke Test & Push GHCR
+    name: Build and push immutable image
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.image.outputs.sha }}
+      image: ${{ steps.image.outputs.image }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Log in to GitHub Container Registry
+      - name: Compute immutable image
+        id: image
+        run: |
+          SHA="${GITHUB_SHA}"
+          IMAGE="${IMAGE_NAME,,}:${SHA}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build, smoke test, and push image
+      - name: Build image
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/cloudnotes-saas"
           docker build \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
-            -t "${IMAGE}:${GITHUB_SHA}" \
-            -t "${IMAGE}:latest" \
+            -t "${{ steps.image.outputs.image }}" \
             saas
-
-          docker run -d --name cloudnotes-smoke -p 18080:80 "${IMAGE}:${GITHUB_SHA}"
-          trap 'docker rm -f cloudnotes-smoke >/dev/null 2>&1 || true' EXIT
-
-          for i in $(seq 1 15); do
-            if curl -sf http://127.0.0.1:18080/health >/dev/null; then
+      - name: Smoke-test image locally
+        run: |
+          docker run -d --name cloudnotes-build-smoke \
+            -e PORT=80 \
+            -e SQLITE_PATH=/tmp/cloudnotes.db \
+            -p 18080:80 \
+            "${{ steps.image.outputs.image }}"
+          trap 'docker rm -f cloudnotes-build-smoke >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/health >/tmp/cloudnotes-health.json; then
               break
             fi
             sleep 1
           done
+          curl -fsS http://127.0.0.1:18080/health | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "ok"'
+          curl -fsS http://127.0.0.1:18080/ | grep -q "CloudNotes"
+      - name: Push immutable image
+        run: docker push "${{ steps.image.outputs.image }}"
 
-          curl -sf http://127.0.0.1:18080/health | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'ok'; print('Smoke OK:', d)"
+  staging:
+    name: Deploy to staging
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, vdc]
+    environment: staging
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VDC_API_URL: ${{ vars.VDC_API_URL }}
+      VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL }}
+      VDC_USER: ${{ secrets.VDC_USER }}
+      VDC_PASS: ${{ secrets.VDC_PASS }}
+      PAAS_APP: ${{ vars.SAAS_STAGING_APP }}
+      PAAS_IMAGE: ${{ needs.build-and-push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify staging deployment configuration
+        run: |
+          test -n "$VDC_API_URL"
+          test -n "$VDC_CAAS_URL"
+          test -n "$VDC_USER"
+          test -n "$VDC_PASS"
+          test -n "$PAAS_APP"
+          test -n "$PAAS_IMAGE"
+      - name: Deploy SHA image to staging
+        id: deploy
+        env:
+          SAAS_SECRET_KEY: ${{ secrets.SAAS_SECRET_KEY }}
+          SAAS_DATABASE_URL: ${{ secrets.SAAS_DATABASE_URL }}
+          SAAS_ALLOW_NEW_HOSTS: ${{ vars.SAAS_STAGING_ALLOW_NEW_HOSTS }}
+        run: |
+          test -n "$SAAS_SECRET_KEY"
+          test -n "$SAAS_DATABASE_URL"
+          set -- deploy --app "$PAAS_APP" --image "$PAAS_IMAGE" \
+            --replicas "${{ vars.SAAS_STAGING_REPLICAS || '2' }}" \
+            --env "SECRET_KEY=$SAAS_SECRET_KEY" \
+            --env "DATABASE_URL=$SAAS_DATABASE_URL"
+          if [ "$SAAS_ALLOW_NEW_HOSTS" = "true" ]; then
+            set -- "$@" --allow-new-hosts
+          fi
+          python3 paas/cli_adapter.py "$@" 2>&1 | tee "$RUNNER_TEMP/saas-staging-deploy.txt"
+          URL=$(grep -oE 'https?://[^[:space:]]+$' "$RUNNER_TEMP/saas-staging-deploy.txt" | tail -1)
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Smoke-test staging health and real page
+        env:
+          STAGING_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$STAGING_URL/health" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "ok"'
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$STAGING_URL/" | grep -q "CloudNotes"
 
-          docker push "${IMAGE}:${GITHUB_SHA}"
-          docker push "${IMAGE}:latest"
+  production:
+    name: Rolling deploy to production
+    needs: [build-and-push, staging]
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, vdc]
+    environment: production
+    outputs:
+      sha: ${{ needs.build-and-push.outputs.sha }}
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VDC_API_URL: ${{ vars.VDC_API_URL }}
+      VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL }}
+      VDC_USER: ${{ secrets.VDC_USER }}
+      VDC_PASS: ${{ secrets.VDC_PASS }}
+      PAAS_APP: ${{ vars.SAAS_PRODUCTION_APP }}
+      PAAS_IMAGE: ${{ needs.build-and-push.outputs.image }}
+      SAAS_LAST_GOOD_SHA: ${{ vars.SAAS_LAST_GOOD_SHA }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production deployment configuration
+        run: |
+          test -n "$VDC_API_URL"
+          test -n "$VDC_CAAS_URL"
+          test -n "$VDC_USER"
+          test -n "$VDC_PASS"
+          test -n "$PAAS_APP"
+          test -n "$PAAS_IMAGE"
+          test -n "$SAAS_LAST_GOOD_SHA"
+      - name: Deploy SHA image to production
+        id: deploy
+        env:
+          SAAS_SECRET_KEY: ${{ secrets.SAAS_SECRET_KEY }}
+          SAAS_DATABASE_URL: ${{ secrets.SAAS_DATABASE_URL }}
+          SAAS_ALLOW_NEW_HOSTS: ${{ vars.SAAS_PRODUCTION_ALLOW_NEW_HOSTS }}
+        run: |
+          test -n "$SAAS_SECRET_KEY"
+          test -n "$SAAS_DATABASE_URL"
+          set -- deploy --app "$PAAS_APP" --image "$PAAS_IMAGE" \
+            --replicas "${{ vars.SAAS_PRODUCTION_REPLICAS || '2' }}" \
+            --env "SECRET_KEY=$SAAS_SECRET_KEY" \
+            --env "DATABASE_URL=$SAAS_DATABASE_URL"
+          if [ "$SAAS_ALLOW_NEW_HOSTS" = "true" ]; then
+            set -- "$@" --allow-new-hosts
+          fi
+          python3 paas/cli_adapter.py "$@" 2>&1 | tee "$RUNNER_TEMP/saas-production-deploy.txt"
+          URL=$(grep -oE 'https?://[^[:space:]]+$' "$RUNNER_TEMP/saas-production-deploy.txt" | tail -1)
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Smoke-test production health and real page
+        id: production_smoke
+        env:
+          PRODUCTION_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$PRODUCTION_URL/health" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "ok"'
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$PRODUCTION_URL/" | grep -q "CloudNotes"
+      - name: Roll back to last known-good production SHA
+        if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.production_smoke.outcome == 'failure') }}
+        env:
+          SAAS_SECRET_KEY: ${{ secrets.SAAS_SECRET_KEY }}
+          SAAS_DATABASE_URL: ${{ secrets.SAAS_DATABASE_URL }}
+          SAAS_ALLOW_NEW_HOSTS: ${{ vars.SAAS_PRODUCTION_ALLOW_NEW_HOSTS }}
+        run: |
+          test -n "$SAAS_LAST_GOOD_SHA"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          LAST_GOOD_IMAGE="ghcr.io/${OWNER}/${REPO}/cloudnotes-saas:${SAAS_LAST_GOOD_SHA}"
+          set -- deploy --app "$PAAS_APP" --image "$LAST_GOOD_IMAGE" \
+            --replicas "${{ vars.SAAS_PRODUCTION_REPLICAS || '2' }}" \
+            --env "SECRET_KEY=$SAAS_SECRET_KEY" \
+            --env "DATABASE_URL=$SAAS_DATABASE_URL"
+          if [ "$SAAS_ALLOW_NEW_HOSTS" = "true" ]; then
+            set -- "$@" --allow-new-hosts
+          fi
+          python3 paas/cli_adapter.py "$@" 2>&1 | tee "$RUNNER_TEMP/saas-production-rollback.txt"
+          URL=$(grep -oE 'https?://[^[:space:]]+$' "$RUNNER_TEMP/saas-production-rollback.txt" | tail -1)
+          test -n "$URL"
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$URL/health" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "ok"'
+          curl --fail --show-error --location --retry 20 --retry-all-errors --retry-delay 2 \
+            "$URL/" | grep -q "CloudNotes"
+
+  promote-last-good:
+    name: Record successful production SHA
+    needs: production
+    if: success()
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Require variables-token and verified success
+        env:
+          SAAS_VARIABLES_TOKEN: ${{ secrets.SAAS_VARIABLES_TOKEN }}
+        run: |
+          test -n "$SAAS_VARIABLES_TOKEN"
+          test -n "${{ needs.production.outputs.sha }}"
+      - name: Update production SAAS_LAST_GOOD_SHA
+        env:
+          GH_TOKEN: ${{ secrets.SAAS_VARIABLES_TOKEN }}
+          SHA: ${{ needs.production.outputs.sha }}
+        run: |
+          gh variable set SAAS_LAST_GOOD_SHA \
+            --env production \
+            --body "$SHA" \
+            --repo "${GITHUB_REPOSITORY}"

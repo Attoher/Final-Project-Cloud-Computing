@@ -35,6 +35,17 @@ class AdapterContractTest(unittest.TestCase):
             self.adapter.deploy("demo", "")
         self.runner.assert_not_called()
 
+    def test_deploy_passes_environment_values_to_the_routed_cli(self):
+        self.adapter.deploy(
+            "cloudnotes",
+            "registry/cloudnotes:sha",
+            env=["SECRET_KEY=test-secret", "DATABASE_URL=mysql://db/cloudnotes"],
+        )
+        command = self.runner.call_args.args[0]
+        self.assertIn("--env", command)
+        self.assertIn("SECRET_KEY=test-secret", command)
+        self.assertIn("DATABASE_URL=mysql://db/cloudnotes", command)
+
     def test_nonzero_cli_exit_is_reported(self):
         self.runner.return_value.returncode = 1
         with self.assertRaisesRegex(CliCommandError, "status 1"):

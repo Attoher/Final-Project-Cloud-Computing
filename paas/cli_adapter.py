@@ -38,7 +38,7 @@ class RahmanCliAdapter:
         return result
 
     def deploy(self, app, image, allow_new_hosts=False, port=80, replicas=2, campus_port=None,
-               mem=None, cpus=None):
+               mem=None, cpus=None, env=None):
         if not app or not image:
             raise ValueError("Both app and image are required for deployment.")
         arguments = ["deploy", app, image, "--port", str(port), "--replicas", str(replicas)]
@@ -48,6 +48,8 @@ class RahmanCliAdapter:
             arguments.extend(["--mem", str(mem)])
         if cpus is not None:
             arguments.extend(["--cpus", str(cpus)])
+        for item in env or []:
+            arguments.extend(["--env", item])
         if allow_new_hosts:
             arguments.append("--allow-new-hosts")
         result = self._run(*arguments, capture_output=True)
@@ -101,6 +103,7 @@ def main(argv=None):
     deploy_parser.add_argument("--campus-port", type=int)
     deploy_parser.add_argument("--mem", type=int)
     deploy_parser.add_argument("--cpus", type=float)
+    deploy_parser.add_argument("--env", action="append", metavar="KEY=VALUE")
     deploy_parser.add_argument("--allow-new-hosts", action="store_true")
     args = parser.parse_args(argv)
 
@@ -113,6 +116,7 @@ def main(argv=None):
             campus_port=args.campus_port,
             mem=args.mem,
             cpus=args.cpus,
+            env=args.env,
         )
     except (CliCommandError, ValueError) as exc:
         print(f"PaaS deployment failed: {exc}", file=sys.stderr)
