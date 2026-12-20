@@ -53,6 +53,7 @@ concurrency:
 env:
   VDC_API: ${{ vars.VDC_API }}
   VDC_CONTAINERS: ${{ vars.VDC_CONTAINERS }}
+  VDC_ROUTER_VIA: campus              # the runner is outside the cluster
   VDC_USER: ${{ secrets.VDC_USER }}
   VDC_PASS: ${{ secrets.VDC_PASS }}
   VDC_PREFIX: ${{ vars.VDC_PREFIX }}

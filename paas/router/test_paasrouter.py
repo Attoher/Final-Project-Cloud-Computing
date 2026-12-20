@@ -236,5 +236,80 @@ class SpreadTest(unittest.TestCase):
         self.assertEqual(sorted(api.cs), before)
 
 
+
+class ViaCampusTest(unittest.TestCase):
+    """VDC_ROUTER_VIA=campus: run from a machine that can't reach the tenant's internal addresses"""
+
+    VMS = {"ctr-1": "running"}
+
+    def setUp(self):
+        self.env("campus")
+        p = patch.object(paasrouter.time, "sleep")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def env(self, value):
+        p = patch.dict(os.environ, {"VDC_ROUTER_VIA": value})
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def container(name="demo-1", state="running"):
+        return dict(name=name, host="ctr-1", status="running", state=state, address="10.0.0.2",
+                    ports=[{"port": 80, "host_port": 20000}], env={"ROUTER_KEY": "k"})
+
+    def test_docker_state_counts_and_no_internal_address_is_used(self):
+        with patch.object(paasrouter, "tcp_ok", side_effect=AssertionError("internal address used")):
+            self.assertTrue(paasrouter.healthy(self.container(), self.VMS))
+            for state in ("exited", "restarting", "unknown", None):
+                self.assertFalse(paasrouter.healthy(self.container(state=state), self.VMS))
+            self.assertFalse(paasrouter.healthy(self.container(), {"ctr-1": "shut off"}))
+
+    def test_on_the_hub_the_port_is_still_checked(self):
+        self.env("")
+        for answer in (True, False):
+            with patch.object(paasrouter, "tcp_ok", return_value=answer) as tcp:
+                self.assertEqual(paasrouter.healthy(self.container(state="unknown"), self.VMS), answer)
+                tcp.assert_called_once_with("10.0.0.2:20000")
+
+    def test_live_state_is_asked_for_only_via_campus(self):
+        api = Mock()
+        paasrouter.containers(api)
+        self.env("")
+        paasrouter.containers(api)
+        self.assertEqual([c.args[1] for c in api.call.call_args_list],
+                         [paasrouter.ADDON + "?state=true", paasrouter.ADDON])
+
+    def test_a_crash_loop_is_not_taken_for_answering(self):
+        states = iter(["running", "restarting"] * 500)
+        clock = iter(range(0, 10000, 2))
+        with patch.object(paasrouter, "containers", lambda api: [self.container(state=next(states))]), \
+                patch.object(paasrouter, "host_states", lambda api: self.VMS), \
+                patch.object(paasrouter.time, "time", lambda: next(clock)):
+            self.assertEqual(paasrouter.wait_answering(Mock(), ["demo-1"]), [])
+
+    def test_a_steady_container_is_taken(self):
+        with patch.object(paasrouter, "containers", lambda api: [self.container()]), \
+                patch.object(paasrouter, "host_states", lambda api: self.VMS):
+            self.assertEqual(paasrouter.wait_answering(Mock(), ["demo-1"]), ["demo-1"])
+
+    def test_router_is_reached_at_its_campus_port_and_may_still_be_starting(self):
+        api = Mock()
+        api.call.return_value = [{"target": "ctr-1", "port": 20000, "connect": "lab-pc.example:47100"}]
+        answer = Mock()
+        answer.__enter__ = lambda s: Mock(read=lambda: b"ok")
+        answer.__exit__ = lambda *a: False
+        with patch.object(paasrouter.urllib.request, "urlopen",
+                          side_effect=[paasrouter.urllib.error.URLError("refused"), answer]) as urlopen:
+            self.assertEqual(paasrouter.router_http(api, self.container("demo-router"), "GET", "/x"), "ok")
+        self.assertEqual({c.args[0].full_url for c in urlopen.call_args_list}, {"http://lab-pc.example:47100/x"})
+
+    def test_router_without_campus_port_says_so(self):
+        api = Mock()
+        api.call.return_value = []
+        with self.assertRaisesRegex(paasrouter.Fail, "no campus port"):
+            paasrouter.router_http(api, self.container("demo-router"), "GET", "/x")
+
+
 if __name__ == "__main__":
     unittest.main()

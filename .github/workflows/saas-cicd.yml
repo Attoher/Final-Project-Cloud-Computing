@@ -107,6 +107,7 @@ jobs:
     env:
       VDC_API_URL: ${{ vars.VDC_API_URL }}
       VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL }}
+      VDC_ROUTER_VIA: campus          # the runner is outside the cluster
       VDC_USER: ${{ secrets.VDC_USER }}
       VDC_PASS: ${{ secrets.VDC_PASS }}
       PAAS_APP: ${{ vars.SAAS_STAGING_APP }}
@@ -162,6 +163,7 @@ jobs:
     env:
       VDC_API_URL: ${{ vars.VDC_API_URL }}
       VDC_CAAS_URL: ${{ vars.VDC_CAAS_URL }}
+      VDC_ROUTER_VIA: campus          # the runner is outside the cluster
       VDC_USER: ${{ secrets.VDC_USER }}
       VDC_PASS: ${{ secrets.VDC_PASS }}
       PAAS_APP: ${{ vars.SAAS_PRODUCTION_APP }}

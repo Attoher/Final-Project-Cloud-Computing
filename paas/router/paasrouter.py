@@ -19,7 +19,8 @@ exec goes over SSH to the host, which is slow and times out when the host is bus
 
 It runs where the tenant subnet is reachable (the hub host: the main PC routes to every tenant
 subnet), because the routers' control path and the replicas' health checks use their internal
-addresses.
+addresses. Anywhere else (a campus PC, the pipeline's runner) set VDC_ROUTER_VIA=campus: routers are
+then reached at their campus port, and a replica counts as healthy when Docker says it is running.
 
     paasrouter.py create APP IMAGE --port 80 [--replicas 2] [--campus-port 47100] [--env K=V]...
     paasrouter.py status APP
@@ -41,6 +42,8 @@ from datetime import datetime, timezone
 ADDON = "/addon/containers"
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,22}$")          # <app>-router must fit the add-on's 31 characters
 ROUTER_IMAGE, ROUTER_MEM, ROUTER_CPUS = "nginx:alpine", 64, 1.0
+CAMPUS_WAIT = 30     # VDC_ROUTER_VIA=campus: seconds a router may take until its campus port answers
+STEADY = 4           # VDC_ROUTER_VIA=campus: checks in a row (2 s apart) a new container must be `running`
 
 
 def log(msg):
@@ -117,8 +120,14 @@ def router_name(app):
     return f"{app}-router"
 
 
+def via_campus():
+    """VDC_ROUTER_VIA=campus: this tool runs on a machine that can't reach the tenant's internal
+    addresses (a campus PC, the pipeline's runner), only the APIs and the campus ports"""
+    return os.environ.get("VDC_ROUTER_VIA") == "campus"
+
+
 def containers(api):
-    return api.call("GET", ADDON)
+    return api.call("GET", ADDON + ("?state=true" if via_campus() else ""))     # with Docker's live state
 
 
 def replicas_of(app, cs):
@@ -174,8 +183,11 @@ def host_states(api):
 
 def healthy(c, vms):
     """the container runs and answers: its host VM runs, and its port takes a TCP connection.
-    Both, so a busy host (slow, but its kernel still accepts) is not taken for a lost one."""
-    return (c["status"] == "running" and placed(c) and vms.get(c["host"]) == "running" and tcp_ok(endpoint(c)))
+    Both, so a busy host (slow, but its kernel still accepts) is not taken for a lost one.
+    Via campus its port can't be reached from here: Docker's state on the host counts instead."""
+    if not (c["status"] == "running" and placed(c) and vms.get(c["host"]) == "running"):
+        return False
+    return c.get("state") == "running" if via_campus() else tcp_ok(endpoint(c))
 
 
 # ------------------------------------------------------------------------------- the router
@@ -246,21 +258,27 @@ def router_start(key, eps):
 def router_url(api, rt):
     """where this tool reaches the router: its internal address (on the hub host), or its campus
     port with VDC_ROUTER_VIA=campus (from a machine outside the tenant subnet)"""
-    if os.environ.get("VDC_ROUTER_VIA") == "campus":
+    if via_campus():
         p = campus_port_of(api, rt)
         if p:
             return "http://" + p["connect"]
+        raise Fail(f"router {rt['name']} has no campus port, so it can't be reached from here")
     return "http://" + endpoint(rt)
 
 
 def router_http(api, rt, method, path, body=None, timeout=5):
     req = urllib.request.Request(router_url(api, rt) + path, data=body, method=method,
                                  headers={"X-Router-Key": rt["env"].get("ROUTER_KEY", "")})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read().decode()
-    except (urllib.error.URLError, OSError) as e:
-        raise Fail(f"router {rt['name']} {method} {path}: {getattr(e, 'reason', e)}")
+    # via campus nothing has checked yet that a new router and its campus port take connections
+    end = time.time() + (CAMPUS_WAIT if via_campus() else 0)
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode()
+        except (urllib.error.URLError, OSError) as e:
+            if isinstance(e, urllib.error.HTTPError) or time.time() >= end:
+                raise Fail(f"router {rt['name']} {method} {path}: {getattr(e, 'reason', e)}")
+        time.sleep(2)
 
 
 def campus_port_of(api, rt):
@@ -639,13 +657,18 @@ def scale(api, app, n, allow_new_hosts=False, yes=False):
 
 
 def wait_answering(api, names, timeout=90):
-    """wait until these containers run and take TCP connections; returns the ones that do"""
-    end = time.time() + timeout
+    """wait until these containers run and take TCP connections; returns the ones that do. Via campus
+    only Docker's state is known, so they must stay `running` for a few checks: an image that crashes
+    at its start is `running` for a moment, again and again"""
+    end, rounds, need = time.time() + timeout, 0, STEADY if via_campus() else 1
     while True:
         cs, vms = containers(api), host_states(api)
         up = [c["name"] for c in cs if c["name"] in names and healthy(c, vms)]
-        if len(up) == len(names) or time.time() > end:
+        rounds = rounds + 1 if len(up) == len(names) else 0
+        if rounds >= need:
             return up
+        if time.time() > end:
+            return up if need == 1 or len(up) < len(names) else []
         time.sleep(2)
 
 
@@ -725,7 +748,8 @@ def heal(api, app):
     if bad:
         time.sleep(3)
         vms = host_states(api)
-        bad = {nm for nm in bad if not healthy(next(c for c in cs if c["name"] == nm), vms)}
+        now = {c["name"]: c for c in cs + (containers(api) if via_campus() else [])}     # the newest state
+        bad = {nm for nm in bad if not healthy(now[nm], vms)}
     router_bad = rt is None or rt["name"] in bad
     lost = [c["name"] for c in reps if c["name"] in bad]
     if not lost and not router_bad:

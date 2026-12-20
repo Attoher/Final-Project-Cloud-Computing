@@ -19,8 +19,11 @@ the job wait limit in seconds.
 `VDC_PASS` must come from an environment, secret store, or prompt. Never commit it.
 
 The routed CLI also accepts `VDC_URL` for a unified API origin, or the split `VDC_API_URL` and
-`VDC_CAAS_URL` endpoints above. `VDC_ROUTER_VIA=campus` is only needed when the CLI host cannot
-reach internal router addresses.
+`VDC_CAAS_URL` endpoints above. Outside the hub host (a campus PC, the pipeline's runner) use
+`VDC_API_URL=http://<lab-pc>:36100` and `VDC_CAAS_URL=http://<lab-pc>:8080`: the container service listens
+on the hub host only, and the portal passes `/addon/containers` on to it. Set `VDC_ROUTER_VIA=campus` there
+too: the CLI then uses the campus port of the router and Docker's state of the replicas instead of their
+internal addresses. On the hub host leave it unset.
 
 ## Container CLI
 

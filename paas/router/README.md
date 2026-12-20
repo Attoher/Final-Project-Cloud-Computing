@@ -204,6 +204,10 @@ When the laptop comes back, run Part 1's `provider/capacity/orphans.sh --apply`
 
 ## Limits we know
 
+- **Off the hub host the health check is weaker.** The tenant's internal addresses can't be reached from a
+  campus PC or the pipeline's runner. With `VDC_ROUTER_VIA=campus` a replica counts as healthy when Docker
+  has shown it `running` for a few checks; an app that runs but does not answer is only found by the
+  pipeline's smoke test. Run the autoscaler on the hub host, where it checks the port itself.
 - **Replicas that share a host are not balanced.** The container service puts them on the fullest
   host that fits. With `--max-hosts 2` and other containers in the tenant, check `status`.
 - **Placement evidence stops at tenant-visible VMs.** The CaaS API refuses to co-locate replicas of
