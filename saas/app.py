@@ -37,7 +37,7 @@ HTML_PAGE = """<!doctype html>
 </head>
 <body>
   <div class="topbar">
-    <h1>CloudNotes (Multi-Tenant SaaS)</h1>
+    <h1>CloudNotes TES BANG (Multi-Tenant SaaS)</h1>
     {% if user %}
       <form method="post" action="/logout">
         <span>Customer: <strong>{{ user["username"] }}</strong></span>
